@@ -1,0 +1,65 @@
+name: Unzip & Build CapriCore Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+env:
+  # Change this ONLY if you rename your zip file
+  ZIP_FILE: CapriCore-Android.zip
+  GRADLE_VERSION: 8.10.2
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip project archive
+        run: |
+          if [ -f "${{ env.ZIP_FILE }}" ]; then
+            echo "Found ${{ env.ZIP_FILE }}, extracting..."
+            mkdir -p extracted_project
+            unzip -q -o "${{ env.ZIP_FILE }}" -d extracted_project
+            GRADLE_FILE=$(find extracted_project -maxdepth 3 -name "settings.gradle*" | head -n 1)
+            if [ -z "$GRADLE_FILE" ]; then
+              echo "ERROR: Could not find settings.gradle or settings.gradle.kts inside ${{ env.ZIP_FILE }}"
+              exit 1
+            fi
+            PROJECT_DIR=$(dirname "$GRADLE_FILE")
+            echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+            echo "Detected Android project root at: $PROJECT_DIR"
+          else
+            echo "Zip file ${{ env.ZIP_FILE }} not found; checking repo root directly..."
+            echo "PROJECT_DIR=." >> $GITHUB_ENV
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle (fallback if wrapper jar is missing)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Build Debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          chmod +x gradlew || true
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CapriCore-Debug-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
