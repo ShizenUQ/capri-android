@@ -3,7 +3,7 @@ import {
   COMPOSER_SKILLS,
   SKILL_SETTINGS,
   showComposerSkill,
-} from '../../../packages/skills/src/settings-catalog.mjs';
+} from './packages/skills/src/settings-catalog.mjs';
 export { showComposerSkill };
 
 const svgNamespace = 'http://www.w3.org/2000/svg';

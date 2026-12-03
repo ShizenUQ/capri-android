@@ -78,7 +78,7 @@ class CapriBrainClient(
 
             val path = (uri.path ?: "").trimEnd('/')
             val normalizedPath = when {
-                path.isEmpty() && uri.host?.lowercase() != "api.deepseek.com" -> "/v1"
+                path.isEmpty() -> "/v1"
                 else -> path
             }
 
@@ -132,21 +132,39 @@ class CapriBrainClient(
                 throw IllegalStateException(msg)
             }
             val models = mutableListOf<String>()
-            val json = JSONObject(bodyStr)
-            val dataArr = json.optJSONArray("data")
-            if (dataArr != null) {
-                for (i in 0 until dataArr.length()) {
-                    val item = dataArr.optJSONObject(i)
-                    val id = item?.optString("id")?.trim()
-                    if (!id.isNullOrBlank()) models.add(id)
+            val trimmedBody = bodyStr.trim()
+            if (trimmedBody.startsWith("[")) {
+                val arr = JSONArray(trimmedBody)
+                for (i in 0 until arr.length()) {
+                    val raw = arr.optJSONObject(i)?.optString("id")?.ifBlank { null }
+                        ?: arr.optJSONObject(i)?.optString("name")?.ifBlank { null }
+                        ?: arr.optString(i, "")
+                    val cleaned = raw.trim().removePrefix("models/")
+                    if (cleaned.isNotBlank()) models.add(cleaned)
                 }
             } else {
-                val modelsArr = json.optJSONArray("models")
-                if (modelsArr != null) {
-                    for (i in 0 until modelsArr.length()) {
-                        val item = modelsArr.optJSONObject(i)
-                        val name = item?.optString("name")?.removePrefix("models/")?.trim()
-                        if (!name.isNullOrBlank()) models.add(name)
+                val json = JSONObject(trimmedBody)
+                val dataArr = json.optJSONArray("data")
+                if (dataArr != null) {
+                    for (i in 0 until dataArr.length()) {
+                        val item = dataArr.optJSONObject(i)
+                        val rawId = item?.optString("id")?.ifBlank { null }
+                            ?: item?.optString("name")
+                            ?: dataArr.optString(i, "")
+                        val cleaned = rawId.trim().removePrefix("models/")
+                        if (cleaned.isNotBlank()) models.add(cleaned)
+                    }
+                } else {
+                    val modelsArr = json.optJSONArray("models")
+                    if (modelsArr != null) {
+                        for (i in 0 until modelsArr.length()) {
+                            val item = modelsArr.optJSONObject(i)
+                            val rawName = item?.optString("name")?.ifBlank { null }
+                                ?: item?.optString("id")
+                                ?: modelsArr.optString(i, "")
+                            val cleaned = rawName.trim().removePrefix("models/")
+                            if (cleaned.isNotBlank()) models.add(cleaned)
+                        }
                     }
                 }
             }

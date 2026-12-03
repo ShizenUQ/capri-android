@@ -12,7 +12,15 @@ const connection = (value) =>
     Object.fromEntries(Object.keys(EXTERNAL_TTS_DEFAULTS).map((key) => [key, value[key]])),
   );
 const fingerprint = (value) =>
-  JSON.stringify([value.provider, value.baseUrl, value.model, value.voice]);
+  JSON.stringify([
+    value.provider,
+    value.baseUrl,
+    value.model,
+    value.voice,
+    value.systemVoice ?? '',
+    Number(value.pitch ?? 1),
+    Number(value.speed ?? 1),
+  ]);
 const localServer = (url) =>
   ['localhost', '127.0.0.1', '[::1]'].includes(URL.parse(url ?? '')?.hostname);
 export const voiceApiErrorMessage = (error) =>

@@ -162,7 +162,7 @@ function atlasEntry(asset) {
     const image = new Image();
     entry = { image };
     image.decoding = 'async';
-    image.src = 'capri://desktop/hanging-cels/' + asset + '.webp';
+    image.src = '/hanging-cels/' + asset + '.webp';
     assets.set(asset, entry);
     entry.ready = image.decode().then(
       () => image.naturalWidth === columns * cellSize && image.naturalHeight === rows * cellSize,

@@ -14,7 +14,7 @@ const PROVIDER_URLS = new Map([
   ['openrouter', 'https://openrouter.ai/api/v1'],
   ['huggingface', 'https://router.huggingface.co/v1'],
   ['proxyapi', 'https://api.proxyapi.ru/v1'],
-  ['deepseek', 'https://api.deepseek.com'],
+  ['deepseek', 'https://api.deepseek.com/v1'],
   ['gemini', 'https://generativelanguage.googleapis.com/v1beta/openai'],
   ['groq', 'https://api.groq.com/openai/v1'],
   ['lemonade', 'http://127.0.0.1:13305/api/v1'],
@@ -86,14 +86,15 @@ export class InferencePanel {
         <option value="custom">Custom</option>
       </select>
       <label for="api-url">OpenAI-compatible API base URL</label><input id="api-url" type="url" maxlength="512" autocomplete="off" data-untranslated disabled>
-      <label for="api-model">Provider model ID</label><input id="api-model" type="text" maxlength="128" autocomplete="off" spellcheck="false" data-untranslated disabled>
       <div class="api-model-picker-row">
         <div class="api-model-fetch-row">
-          <button id="api-fetch-models" type="button" disabled>Verify &amp; Fetch Models</button>
+          <button id="api-fetch-models" type="button" disabled>Connect &amp; Load Models</button>
           <span id="api-fetch-status" class="api-model-fetch-status" role="status"></span>
         </div>
+        <input id="api-model-search" type="search" placeholder="Filter models…" autocomplete="off" spellcheck="false" data-untranslated hidden disabled>
         <select id="api-model-list" data-untranslated hidden></select>
       </div>
+      <label for="api-model">Custom Model ID (optional fallback)</label><input id="api-model" type="text" maxlength="128" autocomplete="off" spellcheck="false" data-untranslated disabled>
       <label for="api-key">API key</label><input id="api-key" type="password" maxlength="${MAX_API_KEY_LENGTH}" autocomplete="new-password" spellcheck="false" data-untranslated disabled>
       <p class="settings-help" id="api-key-help">Each connection has its own encrypted key. Keys are never shown again or included in diagnostic reports.</p>
       <p class="settings-help" data-inline-help>Paste the key itself. Copied outer spaces and quotation marks are removed.</p>
@@ -172,7 +173,9 @@ export class InferencePanel {
     this.get('url').oninput = () => this.syncProvider();
     this.get('model').oninput = () => this.syncProvider();
     this.get('key').oninput = () => this.syncEnabled();
+    this.loadedModels = [];
     this.get('fetch-models').onclick = () => void this.fetchModels();
+    this.get('model-search').oninput = () => this.renderModelOptions(this.get('model-search').value);
     this.get('model-list').onchange = () => {
       const chosen = this.get('model-list').value;
       if (chosen) {
@@ -216,6 +219,9 @@ export class InferencePanel {
       this.saving = true;
       this.syncEnabled();
       try {
+        if (!this.loadedModels.length && (key || !this.get('model').value.trim()) && this.editingProfile?.authMode !== 'chatgpt') {
+          await this.fetchModels({ silentFallback: Boolean(this.get('model').value.trim()) });
+        }
         const editingId = this.editingProfile?.id;
         const saved = await api.saveInferenceApi({
           ...(editingId ? { id: editingId } : {}),
@@ -552,7 +558,7 @@ export class InferencePanel {
         ? 'Using your authorized ChatGPT plan. No API key is needed. Manage the account in AI apps and ChatGPT plan.'
         : this.editingProfile?.hasKey
           ? this.keepsKey()
-            ? 'The key is encrypted for your Windows account. Leave the field empty to keep the saved key. It is never shown again or included in diagnostic reports.'
+            ? 'The key is encrypted in your device keystore. Leave the field empty to keep the saved key. It is never shown again or included in diagnostic reports.'
             : 'Enter a new API key when changing the provider address.'
           : local
             ? 'Leave the key blank unless your local server requires one. HTTP is limited to this PC.'
@@ -607,7 +613,7 @@ export class InferencePanel {
   }
   syncEnabled() {
     const enabled = !this.get('form').hidden && !this.saving;
-    for (const id of ['name', 'provider', 'url', 'model', 'key', 'context', 'fetch-models', 'model-list'])
+    for (const id of ['name', 'provider', 'url', 'model', 'key', 'context', 'fetch-models', 'model-search', 'model-list'])
       this.get(id).disabled = !enabled;
     if (this.editingProfile?.authMode === 'chatgpt')
       for (const id of ['provider', 'url', 'key']) this.get(id).disabled = true;
@@ -638,23 +644,52 @@ export class InferencePanel {
     this.syncEnabled();
   }
   clearFetchedModels() {
+    this.loadedModels = [];
     const list = this.get('model-list');
+    const search = this.get('model-search');
     const status = this.get('fetch-status');
     if (list) {
       list.replaceChildren();
       list.hidden = true;
+    }
+    if (search) {
+      search.value = '';
+      search.hidden = true;
     }
     if (status) {
       status.textContent = '';
       delete status.dataset.tone;
     }
   }
-  async fetchModels() {
+  renderModelOptions(filterText = '') {
+    const list = this.get('model-list');
+    if (!list) return;
+    const models = this.loadedModels || [];
+    const q = filterText.trim().toLowerCase();
+    const filtered = q ? models.filter((m) => m.toLowerCase().includes(q)) : models;
+    list.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = filtered.length
+      ? `Select a model (${filtered.length}${q ? ` of ${models.length}` : ' available'})…`
+      : `No models matching "${filterText.trim()}"`;
+    list.append(placeholder);
+    for (const m of filtered) {
+      const opt = document.createElement('option');
+      opt.value = m;
+      opt.textContent = m;
+      list.append(opt);
+    }
+    const current = this.get('model').value.trim();
+    if (current && filtered.includes(current)) list.value = current;
+  }
+  async fetchModels({ silentFallback = false } = {}) {
     if (!this.api.fetchInferenceModels) return;
     const baseUrl = this.get('url').value.trim();
     const key = normalizeApiKey(this.get('key').value);
     const status = this.get('fetch-status');
     const list = this.get('model-list');
+    const search = this.get('model-search');
     const btn = this.get('fetch-models');
     if (!baseUrl) {
       status.textContent = 'Enter a Base URL first.';
@@ -671,36 +706,39 @@ export class InferencePanel {
         profileId: this.editingProfile?.id || '',
       });
       const models = Array.isArray(res?.models) ? res.models : [];
-      list.replaceChildren();
+      this.loadedModels = models;
       if (!models.length) {
+        list.replaceChildren();
         list.hidden = true;
-        status.textContent = 'Key verified, no models returned. Enter model ID manually.';
+        if (search) search.hidden = true;
+        status.textContent = 'Key verified, no models returned. Enter custom model ID below.';
         status.dataset.tone = 'success';
         return;
       }
-      const placeholder = document.createElement('option');
-      placeholder.value = '';
-      placeholder.textContent = `Select a model (${models.length} available)…`;
-      list.append(placeholder);
-      for (const m of models) {
-        const opt = document.createElement('option');
-        opt.value = m;
-        opt.textContent = m;
-        list.append(opt);
+      if (search) {
+        search.value = '';
+        search.hidden = models.length < 6;
       }
       list.hidden = false;
+      this.renderModelOptions('');
       const current = this.get('model').value.trim();
-      if (current && models.includes(current)) list.value = current;
-      else if (!current) {
-        this.get('model').value = models[0];
-        list.value = models[0];
+      if (current && models.includes(current)) {
+        list.value = current;
+      } else if (!current) {
+        const preferred = models.find((m) => /gemini-3.5-flash-lite|gpt-4o|claude|deepseek-chat/i.test(m)) || models[0];
+        this.get('model').value = preferred;
+        list.value = preferred;
       }
       status.textContent = `Verified (${res.elapsedMs ?? '<1000'}ms) · ${models.length} models`;
       status.dataset.tone = 'success';
+      return true;
     } catch (err) {
+      this.loadedModels = [];
       list.hidden = true;
+      if (search) search.hidden = true;
       status.textContent = err?.message || 'Could not verify API key.';
       status.dataset.tone = 'error';
+      return false;
     } finally {
       this.syncEnabled();
     }

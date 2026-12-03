@@ -3,6 +3,54 @@ import { playTeleportSound } from './avatar-teleport-sound.mjs';
 
 const api = window.capri;
 
+// Shared WebAudio UI Chime Synthesizer
+let sharedAudioCtx = null;
+function getAudioContext() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function playUiSound(kind = 'click') {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    if (kind === 'spark') {
+      playTeleportSound(ctx, 'spark');
+      return;
+    }
+    const now = ctx.currentTime;
+    const notes =
+      kind === 'headpat'
+        ? [523.25, 659.25, 783.99]
+        : kind === 'emote'
+          ? [659.25, 880.0]
+          : [587.33];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = kind === 'headpat' ? 'triangle' : 'sine';
+      const t0 = now + idx * 0.055;
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.exponentialRampToValueAtTime(0.06, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.18);
+    });
+  } catch {}
+}
+
 // 1. Keep CAPRI // PERSONAL LINK and PERCHED ON FRAME labels crisp
 function syncHudIdentity() {
   const headerVersion = document.getElementById('capri-header-version');
@@ -31,7 +79,70 @@ const headerObserver = new MutationObserver(() => {
 const hvEl = document.getElementById('capri-header-version');
 if (hvEl) headerObserver.observe(hvEl, { childList: true });
 
-// 2. Font Size Cycler (Aa)
+// 2. Heart (Headpat), ! (Emote), and Teleport FX Toolbar Reactions
+function getSpriteHeadPoint() {
+  const sprite = document.getElementById('sprite');
+  if (!sprite) return { x: window.innerWidth * 0.5, y: window.innerHeight * 0.45 };
+  const rect = sprite.getBoundingClientRect();
+  return {
+    x: rect.left + rect.width * 0.5,
+    y: rect.top + rect.height * 0.24,
+  };
+}
+
+const heartBtn = document.getElementById('support-author');
+if (heartBtn) {
+  heartBtn.title = 'Headpat Capri';
+  heartBtn.setAttribute('aria-label', 'Headpat Capri');
+  heartBtn.addEventListener(
+    'click',
+    (e) => {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      playUiSound('headpat');
+      const point = getSpriteHeadPoint();
+      window.__capriDispatchNativeEvent?.({ type: 'avatar.headpat', point });
+      api.triggerTapReaction?.({ part: 'head', headpat: true }).catch(() => {});
+    },
+    { capture: true },
+  );
+}
+
+const EMOTE_TONES = ['curious', 'happy', 'boundary', 'neutral'];
+let emoteIndex = 0;
+const emoteBtn = document.getElementById('report-bug');
+if (emoteBtn) {
+  emoteBtn.title = 'Play Capri Emote';
+  emoteBtn.setAttribute('aria-label', 'Play Capri Emote');
+  emoteBtn.addEventListener(
+    'click',
+    (e) => {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      playUiSound('emote');
+      emoteIndex += 1;
+      if (emoteIndex % 4 === 0) {
+        window.__capriDispatchNativeEvent?.({ type: 'avatar.wave' });
+      } else {
+        const tone = EMOTE_TONES[(emoteIndex - 1) % EMOTE_TONES.length];
+        window.__capriDispatchNativeEvent?.({
+          type: 'avatar.tap',
+          part: 'torso',
+          count: ((emoteIndex - 1) % 3) + 1,
+          tone,
+          pulse: true,
+        });
+      }
+    },
+    { capture: true },
+  );
+}
+
+document.getElementById('presence-toggle')?.addEventListener('click', () => {
+  window.__capriPlayTeleportFx?.();
+});
+
+// 3. Font Size Cycler (Aa)
 const FONT_SCALES = [
   { scale: 1, label: 'M' },
   { scale: 1.15, label: 'L' },
@@ -50,12 +161,13 @@ function applyFontScale() {
 applyFontScale();
 
 document.getElementById('font-size-toggle')?.addEventListener('click', () => {
+  playUiSound('click');
   fontIndex = (fontIndex + 1) % FONT_SCALES.length;
   localStorage.setItem('capri.mobile.fontIndex', String(fontIndex));
   applyFontScale();
 });
 
-// 3. Avatar Gallery Grid Modal
+// 4. Avatar Gallery Grid Modal (loads immediately from runtime-sprite-set.json & runtime-poses.json)
 const galleryPanel = document.getElementById('avatar-gallery-panel');
 const galleryGrid = document.getElementById('avatar-gallery-grid');
 let galleryLoaded = false;
@@ -99,6 +211,7 @@ async function populateAvatarGallery() {
         span.textContent = item.label.replace(/^Standing\s*·\s*/i, '');
         card.append(img, span);
         card.onclick = async () => {
+          playUiSound('click');
           galleryGrid.querySelectorAll('.avatar-gallery-card').forEach((el) => {
             el.dataset.active = String(el === card);
           });
@@ -108,6 +221,7 @@ async function populateAvatarGallery() {
         galleryGrid.append(card);
       }
     } catch (err) {
+      galleryLoaded = false;
       console.error('Failed to populate avatar gallery:', err);
     }
   }
@@ -119,6 +233,7 @@ async function populateAvatarGallery() {
 
 document.getElementById('avatar-gallery-toggle')?.addEventListener('click', async () => {
   if (!galleryPanel) return;
+  playUiSound('click');
   const open = galleryPanel.hidden;
   if (visualFxPanel) visualFxPanel.hidden = true;
   if (open) await populateAvatarGallery();
@@ -131,9 +246,9 @@ document.getElementById('avatar-gallery-close')?.addEventListener('click', () =>
 
 document.querySelectorAll('[data-gallery-action]').forEach((btn) => {
   btn.addEventListener('click', async () => {
+    playUiSound('emote');
     const action = btn.dataset.galleryAction;
     if (action === 'wave') {
-      api._dispatchEvent?.({ type: 'avatar.wave' });
       window.__capriDispatchNativeEvent?.({ type: 'avatar.wave' });
     } else {
       await api.selectAvatar(action);
@@ -142,7 +257,7 @@ document.querySelectorAll('[data-gallery-action]').forEach((btn) => {
   });
 });
 
-// 4. Visual FX (≈) Panel & Lightning Teleport Canvas Effect
+// 5. Visual FX (≈) Panel & Lightning Teleport Canvas Effect
 const visualFxPanel = document.getElementById('visual-fx-panel');
 const fxGlitchToggle = document.getElementById('fx-glitch-toggle');
 const fxStrengthRange = document.getElementById('fx-glitch-strength');
@@ -162,6 +277,7 @@ function applyVisualFxPrefs() {
 
 document.getElementById('visual-fx-toggle')?.addEventListener('click', () => {
   if (!visualFxPanel) return;
+  playUiSound('click');
   if (galleryPanel) galleryPanel.hidden = true;
   visualFxPanel.hidden = !visualFxPanel.hidden;
 });
@@ -175,6 +291,7 @@ fxStrengthRange?.addEventListener('input', applyVisualFxPrefs);
 fxCrtToggle?.addEventListener('change', applyVisualFxPrefs);
 
 document.getElementById('fx-burst-test')?.addEventListener('click', () => {
+  playUiSound('emote');
   applyVisualFxPrefs();
 });
 
@@ -192,10 +309,7 @@ window.__capriPlayTeleportFx = () => {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (AudioCtx) playTeleportSound(new AudioCtx(), 'spark');
-  } catch {}
+  playUiSound('spark');
 
   const rect = sprite.getBoundingClientRect();
   const bounds = { width: window.innerWidth, height: window.innerHeight };
@@ -237,7 +351,7 @@ window.__capriPlayTeleportFx = () => {
   teleportAnimId = requestAnimationFrame(renderStep);
 };
 
-// 5. Ensure Teleport / Leave Frame button (#avatar-detach) stays enabled for Floating Overlay pop-out
+// 6. Keep Teleport / Leave Frame button (#avatar-detach) enabled for Floating Overlay pop-out
 const detachBtn = document.getElementById('avatar-detach');
 if (detachBtn) {
   const detachObserver = new MutationObserver(() => {
@@ -245,9 +359,12 @@ if (detachBtn) {
   });
   detachObserver.observe(detachBtn, { attributes: true, attributeFilter: ['disabled'] });
   detachBtn.disabled = false;
+  detachBtn.addEventListener('click', () => {
+    window.__capriPlayTeleportFx?.();
+  });
 }
 
-// 6. Pinch-to-Zoom on Sprite Region
+// 7. Pinch-to-Zoom on Sprite Region
 const spriteRegion = document.getElementById('sprite-region');
 let pinchStartDist = 0;
 if (spriteRegion) {
@@ -277,7 +394,20 @@ if (spriteRegion) {
   );
 }
 
-// 7. Hardware Back Button Handler
+// 8. Soft-Keyboard / VisualViewport Reflow
+function syncViewportHeight() {
+  const h = window.visualViewport?.height || window.innerHeight;
+  if (h > 0) {
+    document.documentElement.style.setProperty('--capri-vvh', `${Math.round(h)}px`);
+  }
+  window.dispatchEvent(new Event('resize'));
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', syncViewportHeight);
+  syncViewportHeight();
+}
+
+// 9. Hardware Back Button Handler
 window.__capriHandleBack = () => {
   const settingsModal = document.getElementById('capri-settings-modal');
   if (settingsModal && !settingsModal.hidden) {
@@ -290,6 +420,12 @@ window.__capriHandleBack = () => {
   }
   if (visualFxPanel && !visualFxPanel.hidden) {
     visualFxPanel.hidden = true;
+    return true;
+  }
+  const languagePanel = document.getElementById('language-panel');
+  if (languagePanel && !languagePanel.hidden) {
+    languagePanel.querySelector('button[data-close], .preferences-close')?.click();
+    languagePanel.hidden = true;
     return true;
   }
   const historyPanel = document.getElementById('history-panel');
@@ -305,7 +441,7 @@ window.__capriHandleBack = () => {
   return false;
 };
 
-// 8. Refresh header model label when Inference changes in Settings
+// 10. Refresh header model label when Inference changes in Settings
 api.onEvent((event) => {
   if (event.type === 'inference.updated' && event.inference) {
     const label = document.getElementById('inference-label');

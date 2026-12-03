@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-const waveAsset = 'capri://desktop/capri-wave.webp';
+const waveAsset = '/capri-wave.webp';
 const canvasSize = 627;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

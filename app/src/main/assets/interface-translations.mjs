@@ -3,7 +3,7 @@ const [bundle, languages, english] = await Promise.all([
   fetch("/shared/languages.json").then((r) => r.json()),
   fetch("/locales/en.json").then((r) => r.json()),
 ]);
-import { SKILL_TEXT_RU } from '../../../packages/skills/src/settings-catalog.mjs';
+import { SKILL_TEXT_RU } from './packages/skills/src/settings-catalog.mjs';
 
 export const INTERFACE_LOCALES = Object.freeze(Object.values(bundle.locales).map(Object.freeze));
 const metadata = (id) =>

@@ -29,9 +29,9 @@ import { AvatarDragTether } from './avatar-drag-tether.mjs';
 import { applyInterfaceTheme } from './interface-theme.mjs';
 import { musicAnimationReady } from './music-listening-settings.mjs';
 import { SIGNAL_STATES } from './presence-model.mjs';
-import { avatarGripPose, avatarGripSwing } from '../avatar-grip-rig.mjs';
-import { avatarSeatHinge, avatarSeatSwing } from '../avatar-body-regions.mjs';
-import { avatarPoseSegments, avatarPoseSwing } from '../avatar-pose-motion.mjs';
+import { avatarGripPose, avatarGripSwing } from './avatar-grip-rig.mjs';
+import { avatarSeatHinge, avatarSeatSwing } from './avatar-body-regions.mjs';
+import { avatarPoseSegments, avatarPoseSwing } from './avatar-pose-motion.mjs';
 import {
   MusicAnimation,
   MusicNotesLayer,

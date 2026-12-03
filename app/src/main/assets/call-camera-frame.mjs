@@ -4,7 +4,7 @@ import {
   CAMERA_HEIGHT,
   CAMERA_FRAME_BYTES,
   CAMERA_BACKGROUND_COLOR,
-} from '../call-camera-protocol.mjs';
+} from './call-camera-protocol.mjs';
 
 export function cameraI420(rgba, pixels, width, height) {
   const size = width * height;

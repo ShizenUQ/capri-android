@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { normalizeCreditNames, validateEpithet } from '../credits-epithets.mjs';
+import { normalizeCreditNames, validateEpithet } from './credits-epithets.mjs';
 import { createCreditsRays } from './credits-rays.mjs';
 const TEAM = Object.freeze([
   Object.freeze({ name: 'Overyx', role: 'Developer' }),

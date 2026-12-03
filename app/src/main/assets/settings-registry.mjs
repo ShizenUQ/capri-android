@@ -2,7 +2,7 @@
 import {
   SKILL_SETTINGS,
   SKILL_BY_SECTION,
-} from '../../../packages/skills/src/settings-catalog.mjs';
+} from './packages/skills/src/settings-catalog.mjs';
 export { SKILL_BY_SECTION };
 
 const skillPanels = {

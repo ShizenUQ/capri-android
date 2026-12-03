@@ -161,7 +161,7 @@ export class AvatarHeadpat {
     if (!this.expressions.has(tone)) {
       const image = new Image();
       image.addEventListener('load', () => this.refresh(), { once: true });
-      image.src = `capri://desktop/sprites/${expressions[tone]}.png`;
+      image.src = `/sprites/${expressions[tone]}.png`;
       this.expressions.set(tone, image);
     }
     return this.expressions.get(tone);

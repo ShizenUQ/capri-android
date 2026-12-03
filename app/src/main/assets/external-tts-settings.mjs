@@ -5,6 +5,9 @@ export const EXTERNAL_TTS_DEFAULTS = Object.freeze({
   baseUrl: 'https://api.openai.com/v1',
   model: 'gpt-4o-mini-tts',
   voice: 'coral',
+  systemVoice: '',
+  pitch: 1,
+  speed: 1,
 });
 export function externalTtsSettings(value) {
   if (
@@ -40,6 +43,11 @@ export function externalTtsSettings(value) {
     ))
   )
     throw new Error('Enter a voice model ID and a voice name or ID.');
+  result.systemVoice = typeof result.systemVoice === 'string' ? result.systemVoice.slice(0, 200) : '';
+  const pitch = Number(result.pitch);
+  const speed = Number(result.speed);
+  result.pitch = Number.isFinite(pitch) ? Math.max(0.5, Math.min(1.8, pitch)) : 1;
+  result.speed = Number.isFinite(speed) ? Math.max(0.5, Math.min(2.0, speed)) : 1;
   result.baseUrl = url.href.replace(/\/+$/, '');
   return result;
 }

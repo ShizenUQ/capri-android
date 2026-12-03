@@ -1,12 +1,16 @@
 /* CapriCore Android Mobile Portrait Cyberpunk HUD Adaptation */
 :root {
   --capri-font-scale: 1;
+  --capri-vvh: 100dvh;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 html,
 body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
   background:
     radial-gradient(ellipse at 50% 35%, #122634 0%, #070d14 62%, #04070c 100%) !important;
   overscroll-behavior: none;
@@ -15,26 +19,37 @@ body {
 }
 
 body:not(.settings-window) #companion {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  max-width: 100vw;
-  overflow: hidden;
-  padding-top: calc(10px + var(--safe-top));
+  position: relative !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 6px;
+  width: 100% !important;
+  height: var(--capri-vvh, 100dvh) !important;
+  max-height: var(--capri-vvh, 100dvh) !important;
+  max-width: 100vw !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+  padding-top: calc(8px + var(--safe-top));
   padding-bottom: calc(8px + var(--safe-bottom));
-  padding-inline: 12px;
+  padding-inline: 10px;
 }
 
 /* Header & Top Toolbar */
 body:not(.settings-window) #handle {
-  top: calc(8px + var(--safe-top));
-  left: 12px;
-  right: 12px;
-  height: auto;
+  position: relative !important;
+  inset: auto !important;
+  left: auto !important;
+  right: auto !important;
+  top: auto !important;
+  width: 100% !important;
+  height: auto !important;
   min-height: 36px;
+  flex: 0 0 auto;
   flex-wrap: wrap;
-  gap: 6px;
-  padding-bottom: 6px;
+  gap: 4px 6px;
+  padding: 2px 0 6px;
+  z-index: 7;
+  box-sizing: border-box !important;
 }
 
 body:not(.settings-window) .identity {
@@ -45,7 +60,7 @@ body:not(.settings-window) .identity {
 
 body:not(.settings-window) #capri-header-version {
   font-size: 11px;
-  letter-spacing: 1.6px;
+  letter-spacing: 1.4px;
   color: #eff4d7;
   white-space: nowrap;
 }
@@ -54,45 +69,53 @@ body:not(.settings-window) #capri-header-version {
   color: var(--cyan, #8ef5ed);
   font-size: 9px;
   font-weight: 700;
-  letter-spacing: 1.4px;
+  letter-spacing: 1.2px;
   opacity: 0.9;
 }
 
 body:not(.settings-window) #inference-label {
-  max-inline-size: 9.5rem;
+  max-inline-size: 8.5rem;
 }
 
 body:not(.settings-window) .window-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex-shrink: 0;
 }
 
 body:not(.settings-window) .window-actions button,
 body:not(.settings-window) #quick-actions button {
-  min-width: 30px;
-  min-height: 30px;
+  min-width: 28px;
+  min-height: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
-/* Hide desktop-only tray/quit/capture buttons on Android */
+/* Hide desktop-only tray/quit/capture/coding/attachment buttons on Android */
 body.capri-android #hide,
 body.capri-android #quit,
 body.capri-android #screen-indicator,
 body.capri-android #applications-open,
 body.capri-android #music-toggle,
+body.capri-android #coding-toggle,
+body.capri-android #attachment-open,
 body.capri-android .window-resize {
   display: none !important;
 }
 
 /* Quick Actions Toolbar Row */
 body:not(.settings-window) #quick-actions {
-  left: 12px !important;
-  right: 12px !important;
-  top: calc(50px + var(--safe-top) + var(--handle-extra, 0px)) !important;
+  position: relative !important;
+  inset: auto !important;
+  left: auto !important;
+  right: auto !important;
+  top: auto !important;
+  width: 100% !important;
+  flex: 0 0 auto;
+  z-index: 7;
+  box-sizing: border-box !important;
   display: flex !important;
   flex-wrap: wrap;
   align-items: center;
@@ -151,71 +174,155 @@ body:not(.settings-window) #quick-actions .settings-actions-group {
 }
 
 /* Speech Box (INCOMING TRANSMISSION) */
-body:not(.settings-window) #subtitle-stage {
-  left: 12px !important;
-  right: 12px !important;
-  top: calc(94px + var(--safe-top) + var(--handle-extra, 0px)) !important;
+body:not(.settings-window) #reply-slot {
+  position: relative !important;
+  inset: auto !important;
+  width: 100% !important;
+  flex: 0 0 auto;
   z-index: 6;
+  box-sizing: border-box !important;
+}
+
+body:not(.settings-window) #subtitle-stage {
+  position: relative !important;
+  inset: auto !important;
+  left: auto !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: auto !important;
+  width: 100% !important;
+  z-index: 6;
+  box-sizing: border-box !important;
 }
 
 body:not(.settings-window) #subtitle-frame {
   padding: 10px 14px 12px 16px;
-  min-height: 82px;
-  max-height: 26vh;
+  min-height: 68px;
+  max-height: 24dvh;
   overflow-y: auto;
 }
 
 body:not(.settings-window) #subtitle-text,
 body:not(.settings-window) #welcome p {
-  font-size: calc(16px * var(--capri-font-scale));
+  font-size: calc(15.5px * var(--capri-font-scale));
   line-height: 1.38;
 }
 
 /* Character Stage (PERCHED ON FRAME) */
 body:not(.settings-window) #portrait-panel {
-  left: 12px !important;
-  right: 12px !important;
-  top: calc(198px + var(--safe-top) + var(--handle-extra, 0px)) !important;
-  bottom: calc(92px + var(--safe-bottom)) !important;
+  position: relative !important;
+  inset: auto !important;
+  left: auto !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: auto !important;
+  width: 100% !important;
+  flex: 1 1 0% !important;
+  min-height: 170px !important;
+  z-index: 0;
+  box-sizing: border-box !important;
 }
 
 body:not(.settings-window) #avatar-viewport {
+  position: absolute !important;
+  inset: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none;
   touch-action: none;
+  z-index: 1;
 }
 
 body:not(.settings-window) #sprite-region {
   touch-action: none;
 }
 
+body:not(.settings-window) #sprite {
+  object-fit: contain !important;
+  object-position: center bottom !important;
+}
+
+body:not(.settings-window) #signal-fx,
+body:not(.settings-window) #frame-fx {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  pointer-events: none !important;
+  z-index: 4;
+}
+
 /* Bottom Input Dock (Talk to Capri...) */
 body:not(.settings-window) #input-dock {
-  left: 12px !important;
-  right: 12px !important;
-  bottom: calc(8px + var(--safe-bottom)) !important;
+  position: relative !important;
+  inset: auto !important;
+  left: auto !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: auto !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  flex: 0 0 auto !important;
+  z-index: 7;
+  box-sizing: border-box !important;
 }
 
 body:not(.settings-window) .composer {
+  display: flex !important;
+  align-items: flex-end !important;
+  gap: 4px !important;
+  width: 100% !important;
+  max-width: 100% !important;
   min-height: 44px;
-  padding-inline: 10px 6px;
+  padding: 4px 6px 4px 8px !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+
+body:not(.settings-window) .prompt-mark {
+  font-size: 19px;
+  line-height: 28px;
+  flex: 0 0 auto;
+}
+
+body:not(.settings-window) .composer-entry {
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
 }
 
 body:not(.settings-window) .composer textarea {
+  width: 100% !important;
+  min-width: 0 !important;
   font-size: calc(14px * var(--capri-font-scale));
-  min-height: 32px;
-  padding: 6px 0;
+  min-height: 30px;
+  padding: 5px 0;
+  box-sizing: border-box;
 }
 
 body:not(.settings-window) .composer button {
-  min-width: 34px;
-  min-height: 34px;
+  flex: 0 0 auto !important;
+  width: 30px !important;
+  height: 30px !important;
+  min-width: 30px !important;
+  min-height: 30px !important;
+  padding: 0 !important;
 }
 
-/* History Panel on Mobile */
-body:not(.settings-window) #history-panel {
-  inset: calc(92px + var(--safe-top)) 12px calc(76px + var(--safe-bottom)) 12px !important;
+/* History, Language & Auxiliary HUD Popups on Mobile */
+body:not(.settings-window) #history-panel:not([hidden]),
+body:not(.settings-window) #language-panel:not([hidden]),
+body:not(.settings-window) #time-panel:not([hidden]),
+body:not(.settings-window) #voice-effects-panel:not([hidden]),
+body:not(.settings-window) #dimming-panel:not([hidden]),
+body:not(.settings-window) #voice-volume-menu:not([hidden]) {
+  position: fixed !important;
+  inset: calc(56px + var(--safe-top)) 10px calc(68px + var(--safe-bottom)) 10px !important;
   width: auto !important;
   max-width: none !important;
-  z-index: 30;
+  max-height: calc(var(--capri-vvh, 100dvh) - 124px - var(--safe-top) - var(--safe-bottom)) !important;
+  overflow-y: auto !important;
+  z-index: 40 !important;
+  box-sizing: border-box !important;
 }
 
 body:not(.settings-window) #history-panel .message p {
@@ -225,7 +332,7 @@ body:not(.settings-window) #history-panel .message p {
 /* Avatar Gallery & Visual FX Overlay Panels */
 .mobile-hud-modal {
   position: fixed;
-  inset: calc(52px + var(--safe-top)) 12px calc(76px + var(--safe-bottom)) 12px;
+  inset: calc(56px + var(--safe-top)) 10px calc(68px + var(--safe-bottom)) 10px;
   z-index: 42;
   display: flex;
   flex-direction: column;
@@ -235,6 +342,7 @@ body:not(.settings-window) #history-panel .message p {
   clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
   padding: 12px;
   overflow: hidden;
+  box-sizing: border-box;
 }
 
 .mobile-hud-modal[hidden] {
@@ -435,10 +543,13 @@ body.settings-window {
   }
 
   body.settings-window #companion {
-    flex: 1 1 auto;
+    flex: 1 1 auto !important;
+    display: block !important;
     width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
     min-height: 0;
-    overflow-y: auto;
+    overflow-y: auto !important;
     padding: 10px 12px 24px !important;
   }
 
@@ -447,6 +558,7 @@ body.settings-window {
     width: 100% !important;
     max-width: none !important;
     padding: 12px !important;
+    box-sizing: border-box;
   }
 
   body.settings-window .preferences-panel input,
@@ -485,6 +597,7 @@ body.settings-window {
   color: #90f7a9;
 }
 
+#api-model-search,
 #api-model-list {
   width: 100%;
   min-height: 34px;
@@ -492,6 +605,7 @@ body.settings-window {
   color: #e9f5f6;
   border: 1px solid rgba(142, 245, 237, 0.4);
   padding: 4px 8px;
+  box-sizing: border-box;
 }
 
 /* Hide unsupported desktop settings tabs on Android */

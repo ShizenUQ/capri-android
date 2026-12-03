@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { HF_DRAFT_CHAT_ERROR } from '../../../packages/runtime/src/hardware/imported-model.mjs';
+import { HF_DRAFT_CHAT_ERROR } from './packages/runtime/src/hardware/imported-model.mjs';
 
 export class HuggingFacePanel {
   constructor({ api, ui, host, onError }) {

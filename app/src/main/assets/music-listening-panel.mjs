@@ -2,7 +2,7 @@
 import {
   MUSIC_LISTENING_DEFAULTS as defaults,
   musicTempoReady,
-} from '../music-listening-settings.mjs';
+} from './music-listening-settings.mjs';
 const capturePhases = new Set(['listening', 'active', 'monitoring', 'running']);
 export const musicCaptureActive = (value = {}) =>
   value.enabled === true || value.captureActive === true || capturePhases.has(value.phase);

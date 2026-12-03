@@ -249,6 +249,7 @@ class CapriAndroidBridge(
     @JavascriptInterface
     fun resetContext(payloadJson: String): String {
         prefs.clearMessages()
+        emitEvent(JSONObject().put("type", "conversation.cleared"))
         return JSONObject().put("ok", true).toString()
     }
 

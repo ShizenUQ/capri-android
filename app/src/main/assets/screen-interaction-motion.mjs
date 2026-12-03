@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Authored surface interactions for the installed painted-pose rig.
 // Nothing here reads the screen, enters text, clicks, or moves a window.
-import { validateAvatarMotion, isStandingMotionFrame } from '../avatar-motion-protocol.mjs';
+import { validateAvatarMotion, isStandingMotionFrame } from './avatar-motion-protocol.mjs';
 import { CHANNELS, sampleCustomGesture, createRenderer } from './idle-gesture-rig.mjs';
 import { drawSurfaceGaze } from './surface-gaze.mjs';
 import { createCelPainter, registeredCelClip } from './hanging-cels.mjs';

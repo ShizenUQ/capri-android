@@ -1,13 +1,66 @@
 (() => {
   'use strict';
 
+  // Polyfill URL.parse for Android WebView builds older than Chromium 126
+  if (typeof URL !== 'undefined' && typeof URL.parse !== 'function') {
+    URL.parse = (url, base) => {
+      try {
+        return base !== undefined ? new URL(url, base) : new URL(url);
+      } catch {
+        return null;
+      }
+    };
+  }
+
+  if (typeof Element !== 'undefined' && typeof Element.prototype.checkVisibility !== 'function') {
+    Element.prototype.checkVisibility = function () {
+      let el = this;
+      while (el && el.nodeType === 1) {
+        if (el.hidden || el.style?.display === 'none' || el.style?.visibility === 'hidden') return false;
+        el = el.parentElement;
+      }
+      return true;
+    };
+  }
+
+  // Intercept capri://desktop/ and loopback fetches so WebView never hangs or hits CORS
+  if (typeof window.fetch === 'function') {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input || '');
+      if (/^capri:\/\/desktop\//i.test(urlStr)) {
+        const rewritten = urlStr.replace(/^capri:\/\/desktop\//i, '/');
+        if (typeof input === 'string') return nativeFetch(rewritten, init);
+        return nativeFetch(new Request(rewritten, input), init);
+      }
+      if (/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|$)/i.test(urlStr) && !/^https:\/\/localhost\/android-tts/i.test(urlStr)) {
+        return Promise.resolve(
+          new Response('{}', {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      }
+      return nativeFetch(input, init);
+    };
+  }
+
   const native = window.CapriAndroidBridge || null;
   const listeners = new Set();
   const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('capri-android-events') : null;
+  const isSettingsPage = /(?:^|\/)settings\.html$/i.test(window.location.pathname || '');
 
   document.documentElement.classList.add('capri-android');
   if (document.body) document.body.classList.add('capri-android');
   else document.addEventListener('DOMContentLoaded', () => document.body.classList.add('capri-android'));
+
+  function getHashSection() {
+    try {
+      return decodeURIComponent((window.location.hash || '').replace(/^#/, '')) || 'api';
+    } catch {
+      return 'api';
+    }
+  }
 
   function emitLocal(event) {
     for (const fn of listeners) {
@@ -34,6 +87,12 @@
         emitLocal(msg.data);
       }
     };
+  }
+
+  if (isSettingsPage) {
+    window.addEventListener('hashchange', () => {
+      emitLocal({ type: 'settings.navigate', section: getHashSection() });
+    });
   }
 
   window.__capriDispatchNativeEvent = (payload) => {
@@ -73,7 +132,6 @@
     return res;
   }
 
-  // Pending native async callbacks keyed by requestId
   const pendingRequests = new Map();
   window.__capriResolveAsync = (requestId, ok, jsonPayload) => {
     const entry = pendingRequests.get(requestId);
@@ -104,7 +162,71 @@
     });
   }
 
-  // Sprite & Pose Catalog Loader (replicates avatar-catalog.mjs for browser/WebView)
+  function clampInt(value, min, max, fallback) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n)));
+  }
+
+  function clampNum(value, min, max, fallback) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function sanitizeCompanion(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const theme = src.interfaceTheme && typeof src.interfaceTheme === 'object' ? src.interfaceTheme : {};
+    return {
+      windowLayout: src.windowLayout === 'horizontal' ? 'horizontal' : 'vertical',
+      expandOnReply: src.expandOnReply !== false,
+      replyAutoHide: Boolean(src.replyAutoHide),
+      replyAutoHideSeconds: clampInt(src.replyAutoHideSeconds, 5, 120, 18),
+      glitchEnabled: src.glitchEnabled !== false,
+      glitchStrength: clampInt(src.glitchStrength, 0, 100, 55),
+      glitchIntervalSeconds: clampInt(src.glitchIntervalSeconds, 5, 300, 35),
+      glitchEvents: src.glitchEvents !== false,
+      floatEnabled: src.floatEnabled !== false,
+      floatAmplitude: clampInt(src.floatAmplitude, 0, 24, 6),
+      floatPeriodSeconds: clampInt(src.floatPeriodSeconds, 4, 30, 11),
+      teleportStyle: src.teleportStyle || 'lightning',
+      teleportColor: typeof src.teleportColor === 'string' && src.teleportColor ? src.teleportColor : '#ff3c68',
+      teleportSound: src.teleportSound || 'spark',
+      interfaceTheme: {
+        preset: theme.preset || 'capri',
+        hue: clampInt(theme.hue, 0, 360, 174),
+        saturation: clampInt(theme.saturation, 0, 100, 84),
+        backgroundHue: clampInt(theme.backgroundHue, 0, 360, 174),
+        backgroundSaturation: clampInt(theme.backgroundSaturation, 0, 100, 40),
+        backgroundBrightness: clampInt(theme.backgroundBrightness, 0, 30, 8),
+        panelHue: theme.panelHue == null ? null : clampInt(theme.panelHue, 0, 360, 174),
+        panelSaturation: theme.panelSaturation == null ? null : clampInt(theme.panelSaturation, 0, 100, 84),
+      },
+      memoryMonitor: Boolean(src.memoryMonitor),
+      processGraphs: Boolean(src.processGraphs),
+    };
+  }
+
+  function sanitizeAvatarLayout(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const framing = src.framing && src.framing !== 'face' ? src.framing : 'full';
+    return {
+      x: clampNum(src.x, 0, 1, 0.5),
+      y: clampNum(src.y, 0, 1, 1.0),
+      zoom: clampNum(src.zoom, 0.4, 3.0, 1.0),
+      framing,
+    };
+  }
+
+  function sanitizeSpeech(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    return {
+      trailingSilenceSeconds: clampNum(src.trailingSilenceSeconds, 0.5, 5, 1),
+      microphoneGain: clampInt(src.microphoneGain, 0, 200, 100),
+    };
+  }
+
+  // Sprite & Pose Catalog Loader (uses same-origin URLs so canvas/WebGL never taint)
   let catalogCache = null;
   async function loadCapriCatalog() {
     if (catalogCache) return catalogCache;
@@ -129,7 +251,7 @@
       canPersist: item.canPersist,
       anchor: item.anchor,
       visibleBounds: item.visibleBounds,
-      url: `capri://desktop/sprites/${item.id}.png`,
+      url: `/sprites/${item.id}.png`,
     }));
 
     const poseAnchors = new Set(['pose-ceiling', 'pose-ceiling-upside-down', 'pose-dock-left', 'pose-dock-right', 'pose-sit-edge', 'pose-sit-floor', 'pose-crouch', 'pose-sleep']);
@@ -147,7 +269,7 @@
           description: item.description,
           anchor: item.anchor,
           visibleBounds: item.visibleBounds,
-          url: `capri://desktop/sprites/${item.id}.png`,
+          url: `/sprites/${item.id}.png`,
         });
       }
     }
@@ -158,12 +280,12 @@
       kind: 'reviewed_music',
       canPersist: false,
       expression: 'happy',
-      url: `capri://desktop/sprites/${item.id}.png`,
+      url: `/sprites/${item.id}.png`,
     }));
 
     const musicNotes = (musicManifest?.notes || []).map((item) => ({
       ...item,
-      url: `capri://desktop/music/${item.file}`,
+      url: `/music/${item.file}`,
     }));
 
     const allFrames = [...frames, ...musicFrames];
@@ -207,7 +329,7 @@
           durationMs: (introManifest.frames || []).reduce((acc, f) => acc + (f.ms || 0), 0),
           frames: (introManifest.frames || []).map((f) => ({
             id: f.id,
-            url: `capri://desktop/intro/${f.id}.png`,
+            url: `/intro/${f.id}.png`,
             ms: f.ms,
             visibleBounds: f.visibleBounds,
           })),
@@ -229,7 +351,6 @@
     return catalogCache;
   }
 
-  // Tap classification & pixel opacity test for authentic CapriCore headpat & tap reactions
   let bodyRegionsPromise = null;
   function loadBodyRegions() {
     if (!bodyRegionsPromise) bodyRegionsPromise = import('./avatar-body-regions.mjs').catch(() => null);
@@ -246,7 +367,7 @@
   let cachedOpacityData = null;
 
   function ensureOpacityMap(spriteEl) {
-    if (!spriteEl || !spriteEl.complete || !spriteEl.naturalWidth) return null;
+    if (!spriteEl || !spriteEl.complete || !spriteEl.naturalWidth || !opacityCtx) return null;
     if (cachedOpacitySrc === spriteEl.src && cachedOpacityData) return cachedOpacityData;
     try {
       opacityCtx.clearRect(0, 0, 128, 128);
@@ -260,7 +381,7 @@
   }
 
   function classifySpriteTap(frameId, spriteRect, point) {
-    if (!spriteRect || !point) return { part: 'head', u: 0.5, v: 0.3 };
+    if (!spriteRect || !point) return Promise.resolve({ part: 'head', u: 0.5, v: 0.3 });
     const u = Math.max(0, Math.min(1, (point.x - spriteRect.x) / Math.max(1, spriteRect.width)));
     const v = Math.max(0, Math.min(1, (point.y - spriteRect.y) / Math.max(1, spriteRect.height)));
     const spriteEl = document.getElementById('sprite');
@@ -304,10 +425,29 @@
     return settingsModal;
   }
 
-  // Current avatar revision tracker
   let avatarRevision = 1;
   let currentAvatarId = 'neutral';
   let overlayActive = false;
+
+  const chessApi = async (action) => {
+    if (action === 'status') {
+      return {
+        supported: false,
+        enabled: false,
+        installed: false,
+        displays: [{ id: 'primary', label: 'Primary Display', width: 1080, height: 2400 }],
+        engine: { installed: false, installing: false, progress: null, status: 'unavailable' },
+        autoMove: false,
+        moveLightning: true,
+        showArrow: true,
+        boardFrame: false,
+        arrow: {},
+        frameStyle: {},
+        reactions: {},
+      };
+    }
+    return { ok: true };
+  };
 
   const capriApi = Object.freeze({
     isAndroid: true,
@@ -345,35 +485,30 @@
           providerHost: 'generativelanguage.googleapis.com',
         },
         windowSettings: { alwaysOnTop: true, focusMode: false, avatarOnly: false },
-        callCamera: { enabled: false },
+        callCamera: { enabled: false, supported: false },
         settingsVersions: nativeState.settingsVersions || {},
         screenSettings: { enabled: false },
         spotify: { enabled: false, supported: false },
-        models: { installed: [], active: null, supported: false },
-        updates: { current: '2.0.0-android', available: false },
-        messages: nativeState.messages || [],
+        models: {
+          installed: [],
+          profiles: [],
+          active: null,
+          current: null,
+          recommended: null,
+          languageRecommendations: {},
+          contextTokens: 32768,
+          contextChoices: [32768],
+          phase: 'idle',
+          error: null,
+          progress: null,
+          supported: false,
+        },
+        updates: { current: '2.0.0-android', available: false, supported: false },
+        messages: Array.isArray(nativeState.messages) ? nativeState.messages : [],
         portraitFallback: false,
         offerBeginnerGuide: false,
-        companion: nativeState.companion || {
-          windowLayout: 'vertical',
-          expandOnReply: true,
-          replyAutoHide: false,
-          replyAutoHideSeconds: 18,
-          glitchEnabled: true,
-          glitchStrength: 55,
-          glitchIntervalSeconds: 35,
-          glitchEvents: true,
-          floatEnabled: true,
-          floatAmplitude: 2.4,
-          floatPeriodSeconds: 11,
-          teleportStyle: 'lightning',
-          teleportColor: '#ff3c68',
-          teleportSound: 'spark',
-          interfaceTheme: { preset: 'capri', backgroundBrightness: 100, backgroundHue: 192, backgroundSaturation: 45 },
-          memoryMonitor: false,
-          processGraphs: false,
-        },
-        startup: { phase: 'ready', progress: 100 },
+        companion: sanitizeCompanion(nativeState.companion),
+        startup: { phase: 'ready', progress: 100, stages: [], finished: true },
         backend: nativeState.backend || { phase: 'ready', message: 'Connected' },
         power: { phase: 'awake' },
         warning: null,
@@ -388,10 +523,10 @@
         audioRouting: { routes: { speaker: '' }, devices: [] },
         startupIntro: null,
         avatar: { id: currentAvatarId, revision: avatarRevision },
-        avatarLayout: nativeState.avatarLayout || { x: 0.5, y: 0.5, zoom: 1, framing: 'face' },
+        avatarLayout: sanitizeAvatarLayout(nativeState.avatarLayout),
         dimming: nativeState.dimming || { enabled: false, level: 35, softness: 140 },
         voice: nativeState.voice || { enabled: true, volume: 100, ready: true, language: 'en', error: null },
-        speech: nativeState.speech || { pauseSeconds: 1.0, microphoneGain: 100 },
+        speech: sanitizeSpeech(nativeState.speech),
         microphone: nativeState.microphone || {
           enabled: false,
           status: 'idle',
@@ -401,7 +536,18 @@
           microphoneGain: 100,
         },
         presence: { pinned: nativeState.presencePinned !== false },
-        voiceEffects: nativeState.voiceEffects || { enabled: false, preset: 'clean', intensity: 40, mix: 25, reverb: 0, delay: 0, filter: 0, glitch: 0, electronicMix: 0, carrierHz: 60 },
+        voiceEffects: nativeState.voiceEffects || {
+          enabled: false,
+          preset: 'clean',
+          intensity: 40,
+          mix: 25,
+          reverb: 0,
+          delay: 0,
+          filter: 0,
+          glitch: 0,
+          electronicMix: 0,
+          carrierHz: 60,
+        },
         allowModelCallAudio: false,
         callVoiceVolume: 50,
         languages: nativeState.languages || {
@@ -416,17 +562,29 @@
         recognitionAvailability: { ready: true },
         speechAvailability: { en: true },
         speechInstallation: { phase: 'idle' },
-        fileAccess: { folders: [] },
+        fileAccess: { scopes: [], warning: '' },
         applications: { enabled: false, apps: [] },
         applicationAccess: { enabled: false },
-        initiative: nativeState.initiative || { level: 'off' },
+        initiative: {
+          level: 'off',
+          hourlyLimit: null,
+          quietStart: 23,
+          quietEnd: 8,
+          quietHoursEnabled: false,
+          spontaneous: true,
+          returnReactions: false,
+          appReactions: false,
+          screenComments: false,
+          watchTogether: false,
+          excludedApps: [],
+          ...(nativeState.initiative || {}),
+        },
         awareness: { enabled: false },
         screen: { enabled: false },
         screenObservation: { active: false },
         lastScreenshot: null,
       };
     },
-
     send: async (message) => invokeNativeAsync('sendChat', message),
     cancel: async (id) => callNativeAsync('cancelTurn', { id }) || true,
     responsePainted: async () => true,
@@ -442,7 +600,7 @@
     setInternetMode: async (enabled) => ({ enabled: Boolean(enabled) }),
     coding: async () => ({ enabled: false }),
 
-    // Avatar drag & tap reactions (headpat + body taps)
+    // Avatar drag & tap reactions
     startAvatarDrag: async (value) => {
       activeDrag = value;
       return true;
@@ -469,7 +627,6 @@
       }
       return true;
     },
-
     selectAvatar: async (id) => {
       currentAvatarId = id;
       avatarRevision++;
@@ -497,28 +654,31 @@
     avatarStatus: async () => true,
     avatarFailed: async () => true,
     setAvatarLayout: async (layout) => {
-      callNative('savePreference', { key: 'avatarLayout', value: layout });
-      return layout;
+      const sanitized = sanitizeAvatarLayout(layout);
+      callNative('savePreference', { key: 'avatarLayout', value: sanitized });
+      return sanitized;
     },
     setPresencePinned: async (pinned) => {
       callNative('savePreference', { key: 'presencePinned', value: Boolean(pinned) });
       return { pinned: Boolean(pinned) };
     },
+    triggerTapReaction: async (payload) => {
+      if (native?.triggerTapReaction) native.triggerTapReaction(JSON.stringify(payload || {}));
+      return true;
+    },
 
-    // Floating Overlay Mode via Teleport / Leave Frame
-    windowAction: async (action, value) => {
+    // Floating Overlay Mode
+    windowAction: async (action) => {
       if (action === 'leave-frame' || action === 'return-to-frame') {
         const enable = action === 'leave-frame';
         const res = await invokeNativeAsync('toggleFloatingOverlay', { enabled: enable });
         overlayActive = Boolean(res?.active);
         if (window.__capriPlayTeleportFx) window.__capriPlayTeleportFx();
-        if (res?.needsPermission) {
-          return false;
-        }
+        if (res?.needsPermission) return false;
         return true;
       }
       if (action === 'reset-avatar') {
-        const def = { x: 0.5, y: 0.5, zoom: 1, framing: 'face' };
+        const def = { x: 0.5, y: 1.0, zoom: 1, framing: 'full' };
         callNative('savePreference', { key: 'avatarLayout', value: def });
         dispatchEvent({ type: 'avatar.layout', layout: def, reset: true });
         return true;
@@ -538,22 +698,24 @@
       return true;
     },
 
-    // Overlay settings helpers for CompanionPanel
-    overlayStatus: async () => callNative('getOverlayStatus') || { active: overlayActive, hasPermission: false, locked: false, edgeDock: true },
+    overlayStatus: async () =>
+      callNative('getOverlayStatus') || { active: overlayActive, hasPermission: false, locked: false, edgeDock: true },
     setOverlayConfig: async (cfg) => callNativeAsync('setOverlayConfig', cfg),
     requestOverlayPermission: async () => callNativeAsync('requestOverlayPermission', {}),
 
-    // Settings Modal (hosts settings.html inside index.html without native tabs)
+    // Settings Modal Host & Immediate Unlock
     openSettings: async (section = 'api') => {
       if (window !== window.top) return true;
+      const cleanSection = String(section || 'api').replace(/^#/, '') || 'api';
       const modal = ensureSettingsModal();
-      const targetUrl = `settings.html#${encodeURIComponent(section || 'api')}`;
+      const targetUrl = `settings.html#${encodeURIComponent(cleanSection)}`;
       if (settingsFrame.getAttribute('src') !== targetUrl) {
         settingsFrame.src = targetUrl;
       } else if (settingsFrame.contentWindow) {
-        settingsFrame.contentWindow.location.hash = '#' + encodeURIComponent(section || 'api');
+        settingsFrame.contentWindow.location.hash = '#' + encodeURIComponent(cleanSection);
       }
       modal.hidden = false;
+      dispatchEvent({ type: 'settings.navigate', section: cleanSection }, true);
       return true;
     },
     closeSettings: async () => {
@@ -566,7 +728,10 @@
       }
       return true;
     },
-    settingsReady: async () => true,
+    settingsReady: async () => {
+      emitLocal({ type: 'settings.navigate', section: getHashSection() });
+      return true;
+    },
     settingsLoading: async () => true,
     settingsRendered: async () => true,
     settingsPreview: async () => true,
@@ -574,11 +739,14 @@
     settingsVersions: async () => ({}),
     resetSettings: async () => {
       const res = await callNativeAsync('resetSettings', {});
-      if (res?.companion) dispatchEvent({ type: 'companion.settings', settings: res.companion, reset: true });
+      if (res?.companion) {
+        const clean = sanitizeCompanion(res.companion);
+        dispatchEvent({ type: 'companion.settings', settings: clean, reset: true });
+      }
       return res;
     },
 
-    // Brain API (Cloud LLM + EncryptedSharedPreferences + <1s /models fetch)
+    // Brain API
     inferenceApiStatus: async () => callNativeAsync('getInferenceStatus', {}),
     saveInferenceApi: async (payload) => {
       const res = await invokeNativeAsync('saveInferenceProfile', payload);
@@ -595,11 +763,11 @@
     fetchInferenceModels: async (payload) => invokeNativeAsync('fetchInferenceModels', payload),
     setInferenceStartup: async (payload) => callNativeAsync('savePreference', { key: 'inferenceStartup', value: payload }) || { startup: payload },
 
-    // Voice API (ElevenLabs, Fish Audio, OpenAI-Compatible TTS, Android System TTS)
+    // Voice API
     voiceApiStatus: async () => callNativeAsync('getVoiceApiStatus', {}),
     saveVoiceApi: async (payload) => {
       const res = await invokeNativeAsync('saveVoiceApi', payload);
-      dispatchEvent({ type: 'voice.settings', ...(res.voice || { enabled: true, volume: 100, ready: true, language: 'en' }) });
+      dispatchEvent({ type: 'voice.settings', ...(res?.voice || { enabled: true, volume: 100, ready: true, language: 'en' }) });
       return res;
     },
     testVoiceApi: async () => invokeNativeAsync('testVoiceApi', {}),
@@ -619,7 +787,7 @@
     setVoiceEffects: async (value) => callNativeAsync('savePreference', { key: 'voiceEffects', value }) || value,
     previewVoice: async () => true,
 
-    // Microphone (Android SpeechRecognizer)
+    // Microphone
     startMicrophone: async () => invokeNativeAsync('startSpeechRecognition', {}),
     listenNow: async () => invokeNativeAsync('startSpeechRecognition', { immediate: true }),
     stopMicrophone: async () => callNativeAsync('stopSpeechRecognition', {}) || true,
@@ -637,7 +805,7 @@
       return { settings: value, revision: saved?.revision || '1' };
     },
 
-    // Companion Settings, Personality, Saved Memory & Languages
+    // Companion, Personality, Saved Memory & Languages
     setCompanionSettings: async (value) => {
       const res = await callNativeAsync('saveCompanionSettings', value);
       dispatchEvent({ type: 'companion.settings', settings: value });
@@ -668,10 +836,10 @@
     },
 
     // Timers & Reminders
-    timeAction: async (action, payload) => callNativeAsync('timeAction', { action, payload }) || { objects: [] },
-    timeStatus: async () => callNativeAsync('timeAction', { action: 'list' }) || { objects: [] },
+    timeAction: async (action, payload) => callNativeAsync('timeAction', { action, payload }) || [],
+    timeStatus: async () => callNativeAsync('timeAction', { action: 'list' }) || [],
 
-    // Dimming & Interface state
+    // Dimming, Screen, Memory, Chess & Misc Fallbacks
     setDimming: async (value) => {
       await callNativeAsync('savePreference', { key: 'dimming', value });
       dispatchEvent({ type: 'dimming', settings: value });
@@ -689,9 +857,23 @@
     playbackState: async () => true,
     interfaceBusy: async () => true,
     draftState: async () => true,
+    screenFormState: async () => ({}),
+    setScreenSettings: async (value) => value || { enabled: false },
+    memoryStatus: async () => ({ ram: null, gpus: [], processMb: 0, sampleAt: Date.now() }),
+    chess: chessApi,
+    action: async () => true,
+    actionRespond: async () => true,
+    computerAccessStatus: async () => ({ enabled: false, supported: false }),
+    computerTaskStatus: async () => ({ active: false }),
+    stopComputerControl: async () => true,
+    youtubeMusic: async () => ({ supported: false, active: false }),
+    remindUpdateLater: async () => true,
+    downloadUpdate: async () => false,
+    openScreenshotsFolder: async () => true,
+    sendAttachments: async () => true,
     copyMessage: async (id) => {
       const msgs = callNative('getMessages') || [];
-      const found = msgs.find((m) => m.id === id);
+      const found = Array.isArray(msgs) ? msgs.find((m) => m.id === id) : null;
       if (found?.text && navigator.clipboard?.writeText) await navigator.clipboard.writeText(found.text).catch(() => {});
       return true;
     },
@@ -730,7 +912,7 @@
     callAudioDevices: async () => [],
     callAudioSetup: async () => ({}),
     callAudioCommand: async () => true,
-    callCamera: async () => ({ enabled: false }),
+    callCamera: async () => ({ enabled: false, supported: false }),
     setCallCameraBackground: async () => ({}),
     callCameraBackgroundImage: async () => null,
     publishCameraFrame: async () => true,
@@ -762,19 +944,25 @@
     scanDesktopAi: async () => ({ installed: [], servers: [] }),
     chatGPTPlan: async () => ({ accounts: [] }),
     listModels: async () => ({ installed: [], active: null, supported: false }),
-    checkUpdates: async () => ({ current: '2.0.0-android', available: false }),
+    checkUpdates: async () => ({ current: '2.0.0-android', available: false, supported: false }),
     knowledgeStatus: async () => ({ folders: [], files: [], totalChunks: 0 }),
     privateMemoryStatus: async () => ({ enabled: false, items: [] }),
     workflowsStatus: async () => ({ workflows: [] }),
     userToolsStatus: async () => ({ tools: [] }),
     codingStatus: async () => ({ enabled: false }),
-    chessStatus: async () => ({ enabled: false }),
+    chessStatus: async () => ({ enabled: false, supported: false }),
     discordStatus: async () => ({ enabled: false }),
     developerStatus: async () => ({ enabled: false }),
     openDataFolder: async () => true,
     openLogsFolder: async () => true,
     publishAvatarComposer: async () => true,
     acknowledgeAvatarComposer: async () => true,
+    _dispatchEvent: (event) => dispatchEvent(event, false),
+    onState: (callback) => {
+      if (typeof callback !== 'function') throw new TypeError('Expected callback');
+      listeners.add(callback);
+      return () => listeners.delete(callback);
+    },
     onEvent: (callback) => {
       if (typeof callback !== 'function') throw new TypeError('Expected callback');
       listeners.add(callback);
@@ -782,5 +970,11 @@
     },
   });
 
-  window.capri = capriApi;
+  window.capri = new Proxy(capriApi, {
+    get(target, prop, receiver) {
+      if (prop in target) return Reflect.get(target, prop, receiver);
+      if (typeof prop === 'symbol' || prop === 'then') return undefined;
+      return async () => ({});
+    },
+  });
 })();

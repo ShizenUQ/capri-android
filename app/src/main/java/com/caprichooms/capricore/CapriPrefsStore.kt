@@ -48,7 +48,7 @@ class CapriPrefsStore(private val context: Context) {
             put("glitchIntervalSeconds", 35)
             put("glitchEvents", true)
             put("floatEnabled", true)
-            put("floatAmplitude", 2.4)
+            put("floatAmplitude", 6)
             put("floatPeriodSeconds", 11)
             put("teleportStyle", "lightning")
             put("teleportColor", "#ff3c68")
@@ -57,9 +57,13 @@ class CapriPrefsStore(private val context: Context) {
             put("processGraphs", false)
             put("interfaceTheme", JSONObject().apply {
                 put("preset", "capri")
-                put("backgroundBrightness", 100)
-                put("backgroundHue", 192)
-                put("backgroundSaturation", 45)
+                put("hue", 174)
+                put("saturation", 84)
+                put("backgroundHue", 174)
+                put("backgroundSaturation", 40)
+                put("backgroundBrightness", 8)
+                put("panelHue", JSONObject.NULL)
+                put("panelSaturation", JSONObject.NULL)
             })
         }
 
@@ -124,15 +128,27 @@ class CapriPrefsStore(private val context: Context) {
                 put("electronicMix", 0)
                 put("carrierHz", 60)
             })
-            put("speech", JSONObject().put("pauseSeconds", 1.0).put("microphoneGain", 100))
+            put("speech", JSONObject().put("trailingSilenceSeconds", 1).put("microphoneGain", 100))
             put("languages", defaultLanguages)
             put("dimming", JSONObject().put("enabled", false).put("level", 35).put("softness", 140))
-            put("avatarLayout", JSONObject().put("x", 0.5).put("y", 0.5).put("zoom", 1.0).put("framing", "face"))
+            put("avatarLayout", JSONObject().put("x", 0.5).put("y", 1.0).put("zoom", 1.0).put("framing", "full"))
             put("avatarId", "neutral")
             put("presencePinned", true)
             put("skills", defaultSkills)
             put("timeObjects", JSONArray())
-            put("initiative", JSONObject().put("level", "off"))
+            put("initiative", JSONObject().apply {
+                put("level", "off")
+                put("hourlyLimit", JSONObject.NULL)
+                put("quietStart", 23)
+                put("quietEnd", 8)
+                put("quietHoursEnabled", false)
+                put("spontaneous", true)
+                put("returnReactions", false)
+                put("appReactions", false)
+                put("screenComments", false)
+                put("watchTogether", false)
+                put("excludedApps", JSONArray())
+            })
             put("overlayConfig", JSONObject().put("locked", false).put("edgeDock", true))
         }
     }
@@ -154,8 +170,47 @@ class CapriPrefsStore(private val context: Context) {
             val k = keys.next()
             if (!loaded.has(k)) loaded.put(k, def.get(k))
         }
+        sanitizeLoadedStateLocked(loaded)
         cachedState = loaded
         return loaded
+    }
+
+
+    private fun sanitizeLoadedStateLocked(state: JSONObject) {
+        val companion = state.optJSONObject("companion") ?: return
+        val amp = companion.optDouble("floatAmplitude", 6.0)
+        companion.put("floatAmplitude", amp.toInt().coerceIn(0, 24))
+        val theme = companion.optJSONObject("interfaceTheme")
+        if (theme != null) {
+            val brightness = theme.optInt("backgroundBrightness", 8)
+            if (brightness < 4 || brightness > 20) {
+                theme.put("backgroundBrightness", 8)
+            }
+            if (!theme.has("hue")) theme.put("hue", 174)
+            if (!theme.has("saturation")) theme.put("saturation", 84)
+            if (!theme.has("panelHue")) theme.put("panelHue", JSONObject.NULL)
+            if (!theme.has("panelSaturation")) theme.put("panelSaturation", JSONObject.NULL)
+        }
+        val speech = state.optJSONObject("speech")
+        if (speech != null) {
+            if (speech.has("pauseSeconds")) {
+                val sec = speech.optDouble("pauseSeconds", 1.0).coerceIn(0.5, 5.0)
+                speech.remove("pauseSeconds")
+                if (!speech.has("trailingSilenceSeconds")) {
+                    speech.put("trailingSilenceSeconds", sec)
+                }
+            }
+            if (!speech.has("trailingSilenceSeconds")) speech.put("trailingSilenceSeconds", 1)
+            if (!speech.has("microphoneGain")) speech.put("microphoneGain", 100)
+        }
+        val layout = state.optJSONObject("avatarLayout")
+        if (layout != null && layout.optString("framing", "") == "face") {
+            layout.put("framing", "full")
+        }
+        val initiative = state.optJSONObject("initiative")
+        if (initiative != null && !initiative.has("excludedApps")) {
+            initiative.put("excludedApps", JSONArray())
+        }
     }
 
     private fun saveStateLocked(state: JSONObject) {

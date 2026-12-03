@@ -116,8 +116,15 @@ class CapriWebAssetInterceptor(private val context: Context) {
             val custom = serveMappedPath(rawPath)
             if (custom != null) return custom
             val loaded = assetLoader.shouldInterceptRequest(url)
-            if (loaded != null && (rawPath.endsWith(".mjs") || rawPath.endsWith(".js"))) {
-                loaded.mimeType = "text/javascript"
+            if (loaded != null) {
+                if (rawPath.endsWith(".mjs") || rawPath.endsWith(".js")) {
+                    loaded.mimeType = "text/javascript"
+                } else if (rawPath.endsWith(".json")) {
+                    loaded.mimeType = "application/json"
+                }
+                val headers = (loaded.responseHeaders ?: emptyMap()).toMutableMap()
+                headers.putIfAbsent("Access-Control-Allow-Origin", "*")
+                loaded.responseHeaders = headers
             }
             return loaded
         }

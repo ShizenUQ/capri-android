@@ -19,7 +19,7 @@ export const MUSIC_POSES = Object.freeze({
 });
 export const MUSIC_NOTE_ASSETS = Object.freeze(
   ['01-eighth-cyan', '02-beamed-lime', '03-quarter-pink', '04-sixteenth-violet'].map((name) =>
-    Object.freeze({ url: `capri://desktop/music/${name}.png` }),
+    Object.freeze({ url: `/music/${name}.png` }),
   ),
 );
 const extent = 1254;

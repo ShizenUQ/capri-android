@@ -31,13 +31,13 @@ import { TimePanel } from './time-panel.mjs';
 import { ConfirmationDialog } from './confirmation-dialog.mjs';
 import { ConfirmationRequests } from './confirmation-requests.mjs';
 import { settingsApi } from './settings-api.mjs';
-import { COMPOSER_SKILLS } from '../../../packages/skills/src/settings-catalog.mjs';
+import { COMPOSER_SKILLS } from './packages/skills/src/settings-catalog.mjs';
 import {
   TEXT_ATTACHMENTS,
   OFFICE_ATTACHMENTS,
   IMAGE_ATTACHMENTS,
   FRAME_ATTACHMENTS,
-} from '../../../packages/skills/src/attachment-formats.mjs';
+} from './packages/skills/src/attachment-formats.mjs';
 import { ButtonFeedback } from './button-feedback.mjs';
 import { PanelFrames } from './panel-frames.mjs';
 import {
@@ -52,7 +52,7 @@ import { SettingsGuide } from './settings-guide.mjs';
 import { interferenceFrame } from './presence-model.mjs';
 import { CALL_VOICE_VOLUME_DEFAULT } from './call-audio-settings.mjs';
 import { dimmingFeatherWidth } from './dimming-settings.mjs';
-import { CAMERA_BACKGROUND_COLOR, CAMERA_HEIGHT, CAMERA_WIDTH } from '../call-camera-protocol.mjs';
+import { CAMERA_BACKGROUND_COLOR, CAMERA_HEIGHT, CAMERA_WIDTH } from './call-camera-protocol.mjs';
 
 const raw = window.capri,
   ui = new InterfaceLanguage(),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { COMPOSER_SKILLS } from '../../../packages/skills/src/settings-catalog.mjs';
+import { COMPOSER_SKILLS } from './packages/skills/src/settings-catalog.mjs';
 import { SETTINGS_SECTIONS, SKILL_BY_SECTION } from './settings-registry.mjs';
 
 const sections = new Map(SETTINGS_SECTIONS.map(([id, label, panel]) => [id, { label, panel }]));
