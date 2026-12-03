@@ -274,7 +274,7 @@ class CapriPrefsStore(private val context: Context) {
             put("companion", state.optJSONObject("companion"))
             put("messages", state.optJSONArray("messages"))
             put("inference", inference)
-            put("voice", v.optString("voice", ""))
+            put("voice", state.optJSONObject("voice"))
             put("voiceEffects", state.optJSONObject("voiceEffects"))
             put("speech", state.optJSONObject("speech"))
             put("languages", state.optJSONObject("languages"))
