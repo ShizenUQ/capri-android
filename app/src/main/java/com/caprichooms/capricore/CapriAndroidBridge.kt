@@ -1,3 +1,34 @@
+    @JavascriptInterface
+    fun fetchInferenceModels(requestId: String, payloadJson: String) {
+        ioScope.launch {
+            try {
+                val payload = JSONObject(payloadJson)
+                val baseUrl = payload.optString("baseUrl")
+                var apiKey = payload.optString("apiKey", "").trim()
+                val profileId = payload.optString("profileId", "")
+                if (apiKey.isBlank() && profileId.isNotBlank()) {
+                    apiKey = prefs.getBrainApiKey(profileId)
+                }
+                val result = brain.fetchModels(baseUrl, apiKey)
+                val arr = JSONArray()
+                result.models.forEach { arr.put(it) }
+                val res = JSONObject().apply {
+                    put("models", arr)
+                    put("elapsedMs", result.elapsedMs)
+                    put("baseUrl", result.baseUrl)
+                }
+                resolveAsync(requestId, true, res.toString())
+            } catch (t: Throwable) {
+                // Always answer the WebView (success or a readable error) - never leave JS waiting.
+                resolveAsync(
+                    requestId,
+                    false,
+                    JSONObject().put("error", CapriBrainClient.describeError(t)).toString()
+                )
+            }
+        }
+    }
+
 package com.caprichooms.capricore
 
 import android.content.Context
@@ -31,6 +62,36 @@ class CapriAndroidBridge(
         return prefs.getBootstrapState(CapriOverlayService.isRunning).toString()
     }
 
+    // The WebView bridge resolves methods by NAME + ARGUMENT COUNT, so a call such as
+    // getInferenceStatus("{}") throws "Method not found" against a zero-arg method.
+    // Every parameterless getter therefore also accepts one (ignored) payload string.
+    @JavascriptInterface
+    fun getBootstrapState(@Suppress("UNUSED_PARAMETER") payloadJson: String): String = getBootstrapState()
+
+    @JavascriptInterface
+    fun getInferenceStatus(@Suppress("UNUSED_PARAMETER") payloadJson: String): String = getInferenceStatus()
+
+    @JavascriptInterface
+    fun getVoiceApiStatus(@Suppress("UNUSED_PARAMETER") payloadJson: String): String = getVoiceApiStatus()
+
+    @JavascriptInterface
+    fun getAndroidTtsVoices(@Suppress("UNUSED_PARAMETER") payloadJson: String): String = getAndroidTtsVoices()
+
+    @JavascriptInterface
+    fun getPersonality(@Suppress("UNUSED_PARAMETER") payloadJson: String): String = getPersonality()
+
+    @JavascriptInterface
+    fun getSavedMemory(@Suppress("UNUSED_PARAMETER") payloadJson: String): String = getSavedMemory()
+
+    @JavascriptInterface
+    fun getMessages(@Suppress("UNUSED_PARAMETER") payloadJson: String): String = getMessages()
+
+    @JavascriptInterface
+    fun getOverlayStatus(@Suppress("UNUSED_PARAMETER") payloadJson: String): String = getOverlayStatus()
+
+    @JavascriptInterface
+    fun minimizeApp(@Suppress("UNUSED_PARAMETER") payloadJson: String) = minimizeApp()
+
     @JavascriptInterface
     fun sendChat(requestId: String, payloadJson: String) {
         ioScope.launch {
@@ -58,7 +119,47 @@ class CapriAndroidBridge(
     }
 
     @JavascriptInterface
-    fun getInferenceStatus(): String = prefs.getInferenceStatus().toString()
+    fun getInferenceStatus(): String = try {
+        prefs.getInferenceStatus().toString()
+    } catch (e: Exception) {
+        // Never throw into the WebView: report an unconfigured (setup required) state instead.
+        JSONObject().apply {
+            put("activeId", "")
+            put("profiles", JSONArray())
+            put("setupRequired", true)
+            put("secureStorage", true)
+            put("localModel", "Cloud API")
+            put("startup", JSONObject().put("skipLocalModelOnApi", true))
+            put("inference", JSONObject().put("remote", true).put("setupRequired", true))
+            put("error", e.message ?: "Inference status unavailable")
+        }.toString()
+    }
+
+    // Encrypted draft of the API-connection form (EncryptedSharedPreferences), so tapping X
+    // on Settings, rotating the phone or being killed never loses a typed key.
+    @JavascriptInterface
+    fun getInferenceDraft(): String = try {
+        prefs.getInferenceDraft().toString()
+    } catch (_: Exception) {
+        "{}"
+    }
+
+    @JavascriptInterface
+    fun getInferenceDraft(@Suppress("UNUSED_PARAMETER") payloadJson: String): String = getInferenceDraft()
+
+    @JavascriptInterface
+    fun saveInferenceDraft(payloadJson: String): String = try {
+        prefs.saveInferenceDraft(JSONObject(payloadJson))
+        JSONObject().put("ok", true).toString()
+    } catch (e: Exception) {
+        JSONObject().put("error", e.message ?: "Failed to save draft").toString()
+    }
+
+    @JavascriptInterface
+    fun clearInferenceDraft(@Suppress("UNUSED_PARAMETER") payloadJson: String): String {
+        prefs.clearInferenceDraft()
+        return JSONObject().put("ok", true).toString()
+    }
 
     @JavascriptInterface
     fun saveInferenceProfile(requestId: String, payloadJson: String) {
@@ -359,25 +460,33 @@ class CapriAndroidBridge(
     fun toggleFloatingOverlay(requestId: String, payloadJson: String) {
         val req = try { JSONObject(payloadJson) } catch (_: Exception) { JSONObject() }
         val enable = req.optBoolean("enabled", !CapriOverlayService.isRunning)
-        if (enable && !Settings.canDrawOverlays(context)) {
-            onRequestOverlayPermission()
+        try {
+            if (enable && !Settings.canDrawOverlays(context)) {
+                onRequestOverlayPermission()
+                resolveAsync(
+                    requestId,
+                    true,
+                    JSONObject().put("active", false).put("needsPermission", true).toString()
+                )
+                return
+            }
+            if (enable) {
+                CapriOverlayService.start(context)
+            } else {
+                CapriOverlayService.stop(context)
+            }
             resolveAsync(
                 requestId,
                 true,
-                JSONObject().put("active", false).put("needsPermission", true).toString()
+                JSONObject().put("active", enable).put("needsPermission", false).toString()
             )
-            return
+        } catch (e: Exception) {
+            resolveAsync(
+                requestId,
+                false,
+                JSONObject().put("error", e.message ?: "Could not start the floating overlay").toString()
+            )
         }
-        if (enable) {
-            CapriOverlayService.start(context)
-        } else {
-            CapriOverlayService.stop(context)
-        }
-        resolveAsync(
-            requestId,
-            true,
-            JSONObject().put("active", enable).put("needsPermission", false).toString()
-        )
     }
 
     @JavascriptInterface

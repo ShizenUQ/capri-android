@@ -522,11 +522,13 @@ body.settings-window {
     gap: 4px;
   }
 
-  body.settings-window #settings-navigation .settings-nav-group {
+  body.settings-window #settings-navigation .settings-nav-group,
+  body.settings-window #settings-navigation > [data-settings-group] {
     display: contents;
   }
 
-  body.settings-window #settings-navigation .settings-nav-label {
+  body.settings-window #settings-navigation .settings-nav-label,
+  body.settings-window #settings-navigation > [data-settings-group] > p {
     display: none;
   }
 
@@ -554,7 +556,10 @@ body.settings-window {
   }
 
   body.settings-window .preferences-panel {
-    position: static !important;
+    /* relative (NOT static): the SVG .panel-frame is position:absolute; inset:0 and must stay
+       anchored to its own panel, otherwise its outline is drawn against the wrong box and
+       shows up as vertical cyan lines slicing through the form. */
+    position: relative !important;
     width: 100% !important;
     max-width: none !important;
     padding: 12px !important;
@@ -626,4 +631,130 @@ body.capri-android #settings-navigation button[data-section='screen'] {
 body.capri-android #desktop-ai-details,
 body.capri-android #chatgpt-plan-card {
   display: none !important;
+}
+
+
+/* ------------------------------------------------------------------------------------------
+   Mobile portrait: no desktop split-pane artefacts in Settings or popup panels.
+   Removes the vertical divider/borders of the 2-column layout, the offset "ghost" outline
+   strokes and any stray vertical outline from SVG panel frames.
+   ------------------------------------------------------------------------------------------ */
+@media (max-width: 720px) {
+  body.settings-window #settings-divider,
+  body.settings-window #settings-divider::before,
+  body.settings-window #settings-divider::after,
+  body.settings-window .settings-loading-nav::before,
+  body.settings-window .settings-loading-nav::after {
+    display: none !important;
+    content: none !important;
+  }
+
+  body.settings-window #settings-layout > nav,
+  body.settings-window #settings-sidebar,
+  body.settings-window #settings-navigation,
+  body.settings-window #settings-navigation > *,
+  body.settings-window .settings-loading-nav,
+  body.settings-window #companion,
+  body.settings-window .preferences-content {
+    border-left: 0 !important;
+    border-right: 0 !important;
+    border-inline-start: 0 !important;
+    border-inline-end: 0 !important;
+    column-rule: none !important;
+  }
+
+  body.settings-window #settings-layout {
+    grid-template-columns: minmax(0, 1fr) !important;
+    column-gap: 0 !important;
+  }
+
+  /* Skill rows are button + toggle side by side; in the compact chip strip the toggle is
+     clipped into a stray vertical bar. The same switch lives in the skill's own page. */
+  body.settings-window #settings-navigation .skill-navigation-row {
+    display: contents;
+  }
+  body.settings-window #settings-navigation .skill-navigation-row > .skill-toggle {
+    display: none !important;
+  }
+
+  /* Decorative glitch ghosts are offset copies of the frame path: on a narrow screen they
+     read as stray, misaligned vertical outlines. */
+  body.settings-window .panel-ghost-cyan,
+  body.settings-window .panel-ghost-pink,
+  .mobile-hud-modal .panel-ghost-cyan,
+  .mobile-hud-modal .panel-ghost-pink,
+  #capri-settings-modal .panel-ghost-cyan,
+  #capri-settings-modal .panel-ghost-pink {
+    display: none !important;
+  }
+
+  /* Popup panels outside Settings keep their SVG frame anchored to themselves too. */
+  .mobile-hud-modal[data-panel-cut],
+  .mobile-hud-modal > [data-panel-cut] {
+    position: relative;
+  }
+  .mobile-hud-modal [data-panel-cut]:not(.preferences-panel) > .panel-frame {
+    inset: 0;
+  }
+}
+
+/* API connections form (mobile) */
+body.capri-android #api-form > label {
+  display: block;
+  margin-top: 10px;
+}
+body.capri-android #api-form select,
+body.capri-android #api-form input[type='text'],
+body.capri-android #api-form input[type='url'],
+body.capri-android #api-form input[type='password'],
+body.capri-android #api-form input[type='number'],
+body.capri-android #api-form input[type='search'] {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  font-size: 15px;
+}
+body.capri-android #api-fetch-models {
+  min-height: 44px;
+  margin-top: 12px;
+}
+body.capri-android #api-fetch-status {
+  min-height: 20px;
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+body.capri-android #api-fetch-status:not(:empty) {
+  padding: 8px 10px;
+  border: 1px solid rgba(142, 245, 237, 0.35);
+  background: rgba(142, 245, 237, 0.06);
+}
+body.capri-android #api-fetch-status[data-tone='success'] {
+  border-color: rgba(144, 247, 169, 0.55);
+  background: rgba(144, 247, 169, 0.08);
+}
+body.capri-android #api-fetch-status[data-tone='error'] {
+  border-color: rgba(255, 60, 104, 0.6);
+  background: rgba(255, 60, 104, 0.08);
+}
+body.capri-android #api-model-list {
+  font-size: 15px;
+  min-height: 48px;
+  border-color: rgba(144, 247, 169, 0.55);
+}
+body.capri-android .api-collapsible {
+  margin-top: 10px;
+}
+body.capri-android .api-collapsible > summary {
+  cursor: pointer;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  color: var(--cyan, #8ef5ed);
+  font-size: 13px;
+}
+body.capri-android .api-collapsible[open] > summary {
+  margin-bottom: 6px;
 }

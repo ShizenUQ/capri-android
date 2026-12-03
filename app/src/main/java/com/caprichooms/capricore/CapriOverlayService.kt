@@ -154,9 +154,23 @@ class CapriOverlayService : Service() {
         edgeDockEnabled = cfg.optBoolean("edgeDock", true)
 
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        buildOverlayView()
-        windowManager.addView(rootContainer, layoutParams)
-        spriteView.triggerLightning()
+        try {
+            if (!android.provider.Settings.canDrawOverlays(this)) {
+                throw SecurityException("Display-over-other-apps permission is not granted")
+            }
+            buildOverlayView()
+            windowManager.addView(rootContainer, layoutParams)
+            spriteView.triggerLightning()
+        } catch (e: Exception) {
+            // Never crash the app when the overlay cannot be attached: report and stop cleanly.
+            isRunning = false
+            CapriCoreRuntime.broadcastEvent(
+                JSONObject().put("type", "overlay.permission").put("granted", false)
+                    .put("message", e.message ?: "Floating overlay could not start")
+            )
+            stopSelf()
+            return
+        }
 
         removeRuntimeListener = CapriCoreRuntime.addEventListener { event ->
             mainHandler.post {

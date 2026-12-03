@@ -45,7 +45,52 @@
     };
   }
 
-  const native = window.CapriAndroidBridge || null;
+  // Settings runs inside a same-origin <iframe>. Kotlin resolves async calls with
+  // webView.evaluateJavascript(), which only reaches the TOP frame, so every async
+  // request must be registered in (and delegated to) the top frame.
+  const isChildFrame = (() => {
+    try {
+      return window !== window.top;
+    } catch {
+      return false;
+    }
+  })();
+  const native =
+    window.CapriAndroidBridge ||
+    (() => {
+      try {
+        return isChildFrame ? window.top.CapriAndroidBridge || null : null;
+      } catch {
+        return null;
+      }
+    })();
+  // Android's JavascriptInterface matches methods by NAME + ARGUMENT COUNT. Calling a
+  // zero-arg Kotlin method with an argument throws "Method not found", so these are
+  // always invoked with no arguments.
+  const ZERO_ARG_METHODS = new Set([
+    'getBootstrapState',
+    'getInferenceStatus',
+    'getInferenceDraft',
+    'getVoiceApiStatus',
+    'getAndroidTtsVoices',
+    'getPersonality',
+    'getSavedMemory',
+    'getMessages',
+    'getOverlayStatus',
+    'minimizeApp',
+  ]);
+  // Per-request guards so an async native call can never spin forever.
+  const ASYNC_TIMEOUT_MS = {
+    fetchInferenceModels: 12000,
+    testInferenceProfile: 20000,
+    saveInferenceProfile: 20000,
+    useInferenceProfile: 15000,
+    removeInferenceProfile: 15000,
+    saveVoiceApi: 15000,
+    testVoiceApi: 30000,
+    removeVoiceApi: 15000,
+    toggleFloatingOverlay: 15000,
+  };
   const listeners = new Set();
   const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('capri-android-events') : null;
   const isSettingsPage = /(?:^|\/)settings\.html$/i.test(window.location.pathname || '');
@@ -104,7 +149,9 @@
         if (native && native.minimizeApp) native.minimizeApp();
         return;
       }
-      dispatchEvent(event, false);
+      // Broadcast so the Settings iframe (separate window) hears native events too.
+      dispatchEvent(event, true);
+      reactToTurnEvent(event);
     } catch (err) {
       console.error('__capriDispatchNativeEvent failed:', err);
     }
@@ -113,7 +160,10 @@
   function callNative(method, arg) {
     if (!native || typeof native[method] !== 'function') return null;
     try {
-      const res = arg === undefined ? native[method]() : native[method](typeof arg === 'string' ? arg : JSON.stringify(arg));
+      const res =
+        arg === undefined || ZERO_ARG_METHODS.has(method)
+          ? native[method]()
+          : native[method](typeof arg === 'string' ? arg : JSON.stringify(arg));
       if (res === undefined || res === null || res === '') return null;
       try {
         return JSON.parse(res);
@@ -147,19 +197,86 @@
   };
 
   function invokeNativeAsync(method, payload) {
+    if (isChildFrame) {
+      try {
+        if (typeof window.top.__capriInvokeNative === 'function')
+          return window.top.__capriInvokeNative(method, payload);
+      } catch {
+        // Cross-origin parent: fall through and use the local registry.
+      }
+    }
     if (!native || typeof native[method] !== 'function') {
       return Promise.reject(new Error(`Android bridge method ${method} unavailable`));
     }
     const requestId = 'req_' + Math.random().toString(36).slice(2) + '_' + Date.now();
     return new Promise((resolve, reject) => {
-      pendingRequests.set(requestId, { resolve, reject });
+      const limit = ASYNC_TIMEOUT_MS[method];
+      const timer = limit
+        ? setTimeout(() => {
+            if (!pendingRequests.delete(requestId)) return;
+            reject(new Error(`Timed out after ${Math.round(limit / 1000)} s waiting for ${method}.`));
+          }, limit)
+        : null;
+      pendingRequests.set(requestId, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
       try {
         native[method](requestId, payload === undefined ? '' : JSON.stringify(payload));
       } catch (err) {
+        clearTimeout(timer);
         pendingRequests.delete(requestId);
         reject(err);
       }
     });
+  }
+  if (!isChildFrame) window.__capriInvokeNative = invokeNativeAsync;
+
+  // Local, offline expression reactions (the Kotlin brain has no expression channel).
+  let expressionResetTimer = null;
+  function pickExpression(text) {
+    const t = String(text || '').toLowerCase();
+    const rules = [
+      [/(\bhaha+\b|\bhehe+\b|\blol\b|\blmao\b|😂|🤣)/, ['laughing', 'happy']],
+      [/(\bsorry\b|\bunfortunately\b|\bcan'?t\b|\bcannot\b|\berror\b|\bfailed\b|😢|😭)/, ['concerned', 'sad']],
+      [/(\bwow\b|\bwhoa\b|\bno way\b|\bamazing\b|\bincredible\b|😮|😲)/, ['surprised', 'excited']],
+      [/(😏|\bsmirk|\bnaughty\b|\bcute\b|😘|😉)/, ['smirk', 'flirty']],
+      [/(\bannoying\b|\bugh\b|\bseriously\b|😠|😤)/, ['annoyed', 'skeptical']],
+      [/(\bhmm+\b|\bmaybe\b|\bperhaps\b|\bnot sure\b|\bthink\b)/, ['thinking', 'skeptical']],
+      [/(\bthank|\bglad\b|\bgreat\b|\bnice\b|\blove\b|\bhappy\b|\bawesome\b|😊|😄|❤)/, ['happy', 'excited']],
+      [/\?\s*$/, ['attentive', 'thinking']],
+    ];
+    for (const [re, ids] of rules) if (re.test(t)) return ids;
+    return ['neutral'];
+  }
+  function showExpression(candidates, holdMs) {
+    const known = new Set((catalogCache?.avatars || []).map((a) => a.id));
+    const id = candidates.find((c) => known.has(c));
+    if (!id) return;
+    avatarRevision++;
+    dispatchEvent({ type: 'avatar.selection', selection: { id, revision: avatarRevision } }, true);
+    clearTimeout(expressionResetTimer);
+    if (holdMs && known.has('neutral'))
+      expressionResetTimer = setTimeout(() => {
+        avatarRevision++;
+        dispatchEvent(
+          { type: 'avatar.selection', selection: { id: currentAvatarId || 'neutral', revision: avatarRevision } },
+          true,
+        );
+      }, holdMs);
+  }
+  function reactToTurnEvent(event) {
+    if (isChildFrame || !event) return;
+    if (event.type === 'turn.started') showExpression(['thinking', 'attentive']);
+    else if (event.type === 'turn.completed')
+      showExpression(pickExpression(event.assistant?.text), 12000);
+    else if (event.type === 'turn.failed') showExpression(['concerned', 'sad'], 8000);
   }
 
   function clampInt(value, min, max, fallback) {
@@ -449,7 +566,37 @@
     return { ok: true };
   };
 
+  // Desktop-only features. They are not available on Android, but panels call them
+  // unconditionally (and Settings copies the API object with a spread, which drops the
+  // Proxy fallback below), so every one needs a real, side-effect free implementation.
+  const UNSUPPORTED = Object.freeze({ supported: false, enabled: false, available: false });
+  const desktopOnlyStubs = (() => {
+    const names = ["addAttachment", "addCatalogApp", "appCatalog", "applyContextWindow", "applyModel", "applyModelDevices", "applyVoiceTraining", "approveVoiceTrainingRecordings", "askObservedScreen", "askScreen", "brainAction", "bugReport", "cancelHuggingFace", "cancelModelDownload", "cancelMusicAudio", "cancelScreen", "cancelSpeechInstall", "cancelSystemAudio", "cancelUpdate", "cancelVoiceModelInstall", "cancelVoiceTraining", "checkSpotify", "chooseUpdateVersion", "closeScreen", "computerAppearance", "connectGitHub", "desktopJournal", "developerDiagnostics", "developerLog", "discordPortal", "discoverAiProviders", "discoverApps", "drag", "fileRecovery", "finishScreen", "githubStatus", "grantDiscoveredApp", "huggingFaceStatus", "importBreezeVoice", "importVoiceTrainingDataset", "importWakeAudio", "inspectHuggingFace", "installHuggingFace", "installSpeech", "installUpdate", "installVoiceModel", "keepWildTab", "modelDevices", "modelStatus", "monitorDisplay", "musicAudioPacket", "musicAudioReady", "musicAudioStart", "musicAudioStop", "musicStatus", "nativeNpu", "openAttachmentImage", "openBreezeLicense", "openDeveloperLogs", "openGitHubTokenPage", "openModelsFolder", "openPersonalityFile", "openUpdateVersion", "openWebSource", "pickScreenSource", "planHuggingFace", "prepareModel", "prepareMusicAudio", "prepareScreen", "prepareScreenWatch", "prepareSystemAudio", "prepareWakeVoice", "previewComputerAppearance", "previewVoiceTraining", "previewWakeAudio", "privateMemory", "purgeRecovery", "refreshModels", "releaseScreen", "removeAttachment", "removeGitHub", "removeHuggingFace", "removeHuggingFaceToken", "repairHuggingFace", "resolveClipFrame", "restore", "restoreFile", "retryReminder", "runComputerTask", "saveHuggingFaceToken", "screenMonitorFrames", "screenWatchFrame", "screenWatchSample", "searchHuggingFace", "selectStopwatch", "selectVoiceModel", "sendBugReport", "setComputerAccess", "setComputerAppearance", "setDiscordPresence", "setLocalModelLoad", "setMusicSettings", "setSpotifyAccess", "setUpdateSettings", "spotifyStatus", "startVoiceTraining", "stopNativeSystemAudio", "stopScreenWatch", "updateCatalogApp", "updateStatus", "updateVersions", "userToolAction", "voiceCatalog", "voiceTrainingRecording", "voiceTrainingStatus", "wildTabPromptShown", "workflowAction"];
+    const shaped = {
+      fileRecovery: () => [],
+      userToolAction: () => [],
+      workflowAction: () => ({ status: { recording: false, playing: false, steps: 0 }, workflows: [], draft: [] }),
+      voiceCatalog: () => ({ models: [], voices: [], installed: [], selections: {}, defaults: {}, selection: null, ...UNSUPPORTED }),
+      discoverApps: () => [],
+      desktopJournal: () => [],
+      appCatalog: () => ({ apps: [], items: [], ...UNSUPPORTED }),
+      updateVersions: () => ({ releases: [], ...UNSUPPORTED }),
+      bugReport: () => false,
+      sendBugReport: () => ({ reportId: 'android-unsupported' }),
+      modelStatus: () => ({ installed: [], profiles: [], active: null, current: null, supported: false, inventoryUnavailable: false }),
+      refreshModels: () => ({ installed: [], profiles: [], active: null, current: null, supported: false, inventoryUnavailable: false }),
+      discoverAiProviders: () => ({ providers: [], installed: [], servers: [], ...UNSUPPORTED }),
+    };
+    const out = {};
+    for (const name of names) {
+      const make = shaped[name];
+      out[name] = async () => (make ? make() : { ...UNSUPPORTED });
+    }
+    return out;
+  })();
+
   const capriApi = Object.freeze({
+    ...desktopOnlyStubs,
     isAndroid: true,
     bootstrap: async () => {
       const [catalog, nativeState] = await Promise.all([
@@ -675,6 +822,7 @@
         overlayActive = Boolean(res?.active);
         if (window.__capriPlayTeleportFx) window.__capriPlayTeleportFx();
         if (res?.needsPermission) return false;
+        if (enable && res?.active && native?.minimizeApp) native.minimizeApp();
         return true;
       }
       if (action === 'reset-avatar') {
@@ -747,7 +895,19 @@
     },
 
     // Brain API
-    inferenceApiStatus: async () => callNativeAsync('getInferenceStatus', {}),
+    inferenceApiStatus: async () =>
+      (await callNativeAsync('getInferenceStatus')) || {
+        activeId: '',
+        profiles: [],
+        setupRequired: true,
+        secureStorage: true,
+        localModel: 'Cloud API',
+        startup: { skipLocalModelOnApi: true },
+      },
+    // Encrypted (Kotlin EncryptedSharedPreferences) draft of the API form so closing Settings never loses typed input.
+    inferenceDraft: async () => (await callNativeAsync('getInferenceDraft')) || {},
+    saveInferenceDraft: async (draft) => callNativeAsync('saveInferenceDraft', draft || {}),
+    clearInferenceDraft: async () => callNativeAsync('clearInferenceDraft', {}),
     saveInferenceApi: async (payload) => {
       const res = await invokeNativeAsync('saveInferenceProfile', payload);
       if (res?.inference) dispatchEvent({ type: 'inference.updated', inference: res.inference });
@@ -761,10 +921,14 @@
     removeInferenceApi: async (id) => invokeNativeAsync('removeInferenceProfile', { id }),
     testInferenceApi: async (id) => invokeNativeAsync('testInferenceProfile', { id }),
     fetchInferenceModels: async (payload) => invokeNativeAsync('fetchInferenceModels', payload),
-    setInferenceStartup: async (payload) => callNativeAsync('savePreference', { key: 'inferenceStartup', value: payload }) || { startup: payload },
+    setInferenceStartup: async (payload) => {
+      await callNativeAsync('savePreference', { key: 'inferenceStartup', value: payload });
+      const status = (await callNativeAsync('getInferenceStatus')) || { profiles: [] };
+      return { ...status, startup: { skipLocalModelOnApi: payload?.skipLocalModelOnApi !== false } };
+    },
 
     // Voice API
-    voiceApiStatus: async () => callNativeAsync('getVoiceApiStatus', {}),
+    voiceApiStatus: async () => callNativeAsync('getVoiceApiStatus'),
     saveVoiceApi: async (payload) => {
       const res = await invokeNativeAsync('saveVoiceApi', payload);
       dispatchEvent({ type: 'voice.settings', ...(res?.voice || { enabled: true, volume: 100, ready: true, language: 'en' }) });
@@ -772,7 +936,7 @@
     },
     testVoiceApi: async () => invokeNativeAsync('testVoiceApi', {}),
     removeVoiceApi: async () => invokeNativeAsync('removeVoiceApi', {}),
-    androidTtsVoices: async () => callNativeAsync('getAndroidTtsVoices', {}) || { voices: [] },
+    androidTtsVoices: async () => callNativeAsync('getAndroidTtsVoices') || { voices: [] },
     setVoiceEnabled: async (enabled) => {
       const res = await callNativeAsync('setVoiceEnabled', { enabled: Boolean(enabled) });
       dispatchEvent({ type: 'voice.settings', ...res });
@@ -791,7 +955,7 @@
     startMicrophone: async () => invokeNativeAsync('startSpeechRecognition', {}),
     listenNow: async () => invokeNativeAsync('startSpeechRecognition', { immediate: true }),
     stopMicrophone: async () => callNativeAsync('stopSpeechRecognition', {}) || true,
-    microphoneDevices: async () => [{ id: 'android-mic', label: 'Android Microphone', default: true }],
+    microphoneDevices: async () => ({ devices: [], selection: { deviceId: '', deviceLabel: '' } }),
     setMicrophoneDevice: async () => true,
     setMicrophoneMonitor: async () => true,
     microphoneReady: async () => true,
@@ -811,7 +975,7 @@
       dispatchEvent({ type: 'companion.settings', settings: value });
       return { settings: value, revision: res?.revision || '1' };
     },
-    getPersonality: async () => callNativeAsync('getPersonality', {}) || { text: '', communicationStyle: 'neutral' },
+    getPersonality: async () => callNativeAsync('getPersonality') || { text: '', communicationStyle: 'neutral' },
     savePersonality: async (text) => {
       const res = await callNativeAsync('savePersonality', { text });
       return res?.text ?? text;
@@ -822,7 +986,7 @@
       dispatchEvent({ type: 'languages', settings: value });
       return { settings: value, revision: '1' };
     },
-    readSavedMemory: async () => callNativeAsync('getSavedMemory', {}) || { items: [] },
+    readSavedMemory: async () => callNativeAsync('getSavedMemory') || { items: [] },
     changeSavedMemory: async (change) => callNativeAsync('changeSavedMemory', change) || { items: [] },
     saveMemory: async (text) => callNativeAsync('changeSavedMemory', { op: 'add', text }),
     resetContext: async () => {
@@ -837,7 +1001,10 @@
 
     // Timers & Reminders
     timeAction: async (action, payload) => callNativeAsync('timeAction', { action, payload }) || [],
-    timeStatus: async () => callNativeAsync('timeAction', { action: 'list' }) || [],
+    timeStatus: async () => {
+      const r = await callNativeAsync('timeAction', { action: 'list' });
+      return Array.isArray(r) ? r : Array.isArray(r?.objects) ? r.objects : [];
+    },
 
     // Dimming, Screen, Memory, Chess & Misc Fallbacks
     setDimming: async (value) => {

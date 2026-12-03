@@ -41,7 +41,7 @@ class CapriBrainClient(
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    data class ModelsResult(val models: List<String>, val elapsedMs: Long)
+    data class ModelsResult(val models: List<String>, val elapsedMs: Long, val baseUrl: String = "")
 
     companion object {
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
@@ -51,14 +51,28 @@ class CapriBrainClient(
             return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
         }
 
+        /**
+         * Normalizes a user-entered OpenAI-compatible base URL so `/v1` is never duplicated or
+         * missing, and pasted full endpoints (`.../chat/completions`, `.../models`) are trimmed.
+         *  - Google Gemini -> https://generativelanguage.googleapis.com/v1beta/openai
+         *  - Groq          -> https://api.groq.com/openai/v1
+         *  - OpenRouter    -> https://openrouter.ai/api/v1
+         *  - OpenAI / DeepSeek / custom hosts keep their path, defaulting to /v1.
+         */
         fun normalizeOpenAiBaseUrl(raw: String): String {
-            var trimmed = raw.trim().trimEnd('/')
+            var trimmed = raw.trim().trim('"', '\'').trimEnd('/')
             if (trimmed.isEmpty()) return "https://generativelanguage.googleapis.com/v1beta/openai"
+            if (!trimmed.contains("://")) trimmed = "https://$trimmed"
 
-            // Strip accidental full endpoint paths pasted by users
-            for (suffix in listOf("/chat/completions", "/models", "/messages")) {
-                if (trimmed.endsWith(suffix, ignoreCase = true)) {
-                    trimmed = trimmed.substring(0, trimmed.length - suffix.length).trimEnd('/')
+            // Strip accidental full endpoint paths pasted by users (repeat: ".../v1/models/")
+            var changed = true
+            while (changed) {
+                changed = false
+                for (suffix in listOf("/chat/completions", "/completions", "/models", "/messages")) {
+                    if (trimmed.endsWith(suffix, ignoreCase = true)) {
+                        trimmed = trimmed.substring(0, trimmed.length - suffix.length).trimEnd('/')
+                        changed = true
+                    }
                 }
             }
             // Prevent duplicated /v1/v1 segments
@@ -72,14 +86,25 @@ class CapriBrainClient(
                 throw IllegalArgumentException("Invalid Base URL")
             }
             val scheme = uri.scheme?.lowercase() ?: ""
-            if (scheme != "https" && !(scheme == "http" && isLoopbackHost(uri.host?.lowercase()))) {
+            val host = uri.host?.lowercase()
+            if (host.isNullOrBlank()) throw IllegalArgumentException("Invalid Base URL (no host)")
+            if (scheme != "https" && !(scheme == "http" && isLoopbackHost(host))) {
                 throw IllegalArgumentException("Base URL must use HTTPS (HTTP allowed only for localhost)")
             }
 
-            val path = (uri.path ?: "").trimEnd('/')
-            val normalizedPath = when {
-                path.isEmpty() -> "/v1"
-                else -> path
+            var path = (uri.path ?: "").trimEnd('/')
+            when (host) {
+                "generativelanguage.googleapis.com" -> {
+                    // Gemini's OpenAI-compatible surface lives at /v1beta/openai (no extra /v1).
+                    path = "/v1beta/openai"
+                }
+                "api.groq.com" -> {
+                    if (path.isEmpty() || path == "/v1" || path == "/openai") path = "/openai/v1"
+                }
+                "openrouter.ai" -> {
+                    if (path.isEmpty() || path == "/v1" || path == "/api") path = "/api/v1"
+                }
+                else -> if (path.isEmpty()) path = "/v1"
             }
 
             return URI(
@@ -87,10 +112,28 @@ class CapriBrainClient(
                 null,
                 uri.host,
                 uri.port,
-                normalizedPath,
+                path,
                 null,
                 null
             ).toString().trimEnd('/')
+        }
+
+        /** Human readable error for any failure (never null/blank), used for status banners. */
+        fun describeError(t: Throwable): String {
+            val msg = t.message?.trim().orEmpty()
+            return when (t) {
+                is java.net.SocketTimeoutException, is java.io.InterruptedIOException ->
+                    "Network error: request timed out after 8 s. Check your connection and Base URL."
+                is java.net.UnknownHostException ->
+                    "Network error: cannot resolve host (${msg.ifBlank { "unknown host" }}). Check the Base URL and your internet connection."
+                is javax.net.ssl.SSLException ->
+                    "Network error: secure connection failed (${msg.ifBlank { "SSL error" }})."
+                is java.net.ConnectException ->
+                    "Network error: could not connect (${msg.ifBlank { "connection refused" }})."
+                is java.io.IOException -> "Network error: ${msg.ifBlank { t.javaClass.simpleName }}"
+                is org.json.JSONException -> "The server replied with something that is not a model list."
+                else -> msg.ifBlank { t.javaClass.simpleName }
+            }
         }
 
         fun buildEndpoint(baseUrl: String, resource: String): String {
@@ -133,6 +176,7 @@ class CapriBrainClient(
             }
             val models = mutableListOf<String>()
             val trimmedBody = bodyStr.trim()
+            if (trimmedBody.isEmpty()) throw IllegalStateException("Empty response from $url")
             if (trimmedBody.startsWith("[")) {
                 val arr = JSONArray(trimmedBody)
                 for (i in 0 until arr.length()) {
@@ -168,7 +212,7 @@ class CapriBrainClient(
                     }
                 }
             }
-            return ModelsResult(models.distinct().sorted(), elapsedMs)
+            return ModelsResult(models.distinct().sorted(), elapsedMs, cleanBase)
         }
     }
 
@@ -268,7 +312,7 @@ class CapriBrainClient(
                     put("message", "Cancelled.")
                 })
             } catch (err: Exception) {
-                failTurn(turnId, assistantMsg, err.message ?: "Request failed")
+                failTurn(turnId, assistantMsg, describeError(err))
             } finally {
                 activeJobs.remove(turnId)
             }
@@ -478,13 +522,21 @@ class CapriBrainClient(
     }
 
     private fun parseApiError(body: String, code: Int): String {
+        val trimmed = body.trim()
         try {
-            val json = JSONObject(body)
+            // Gemini sometimes wraps errors in a JSON array: [{"error": {...}}]
+            val json = if (trimmed.startsWith("[")) {
+                JSONArray(trimmed).optJSONObject(0) ?: JSONObject()
+            } else {
+                JSONObject(trimmed)
+            }
             val errObj = json.optJSONObject("error")
             val msg = errObj?.optString("message")?.takeIf { it.isNotBlank() }
                 ?: json.optString("message").takeIf { it.isNotBlank() }
+                ?: json.optString("error").takeIf { it.isNotBlank() }
             if (msg != null) return "HTTP $code: $msg"
         } catch (_: Exception) {}
-        return "API error (HTTP $code)"
+        val snippet = trimmed.replace(Regex("\\s+"), " ").take(160)
+        return if (snippet.isNotEmpty() && !snippet.startsWith("<")) "HTTP $code: $snippet" else "API error (HTTP $code)"
     }
 }

@@ -237,6 +237,22 @@ class CapriPrefsStore(private val context: Context) {
         secretPrefs.edit().remove("brain_key_$profileId").apply()
     }
 
+    private val draftKey = "inference_draft_v1"
+
+    /** API form draft (may contain a typed, not-yet-saved key): kept only in EncryptedSharedPreferences. */
+    fun getInferenceDraft(): JSONObject {
+        val raw = secretPrefs.getString(draftKey, "") ?: ""
+        return try { if (raw.isBlank()) JSONObject() else JSONObject(raw) } catch (_: Exception) { JSONObject() }
+    }
+
+    fun saveInferenceDraft(draft: JSONObject) {
+        secretPrefs.edit().putString(draftKey, draft.toString()).apply()
+    }
+
+    fun clearInferenceDraft() {
+        secretPrefs.edit().remove(draftKey).apply()
+    }
+
     fun getVoiceApiKey(): String {
         return secretPrefs.getString("voice_api_key", "") ?: ""
     }

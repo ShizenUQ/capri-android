@@ -53,6 +53,58 @@ export function renderInferenceLabel(value, ui) {
 function origin(url) {
   return URL.parse(url)?.origin;
 }
+const DEFAULT_PROVIDER = 'gemini';
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const FETCH_GUARD_MS = 10000;
+/**
+ * Mirrors CapriBrainClient.normalizeOpenAiBaseUrl: pasted endpoints (.../models, .../chat/completions)
+ * are trimmed and /v1 is never duplicated or missing. Gemini always uses /v1beta/openai.
+ */
+export function normalizeBaseUrl(raw) {
+  let text = String(raw ?? '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/\/+$/, '');
+  if (!text) return '';
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = 'https://' + text;
+  for (;;) {
+    const next = text
+      .replace(/\/(?:chat\/completions|completions|models|messages)\/*$/i, '')
+      .replace(/\/+$/, '');
+    if (next === text) break;
+    text = next;
+  }
+  text = text.replace(/\/v1(?:\/v1)+/gi, '/v1');
+  const url = URL.parse(text);
+  if (!url) return text;
+  let path = url.pathname.replace(/\/+$/, '');
+  const host = url.hostname.toLowerCase();
+  if (host === 'generativelanguage.googleapis.com') path = '/v1beta/openai';
+  else if (host === 'api.groq.com') {
+    if (!path || path === '/v1' || path === '/openai') path = '/openai/v1';
+  } else if (host === 'openrouter.ai') {
+    if (!path || path === '/v1' || path === '/api') path = '/api/v1';
+  } else if (!path) path = '/v1';
+  return url.origin + path;
+}
+const withTimeout = (promise, ms, message) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+const cleanModelIds = (list) =>
+  [...new Set((Array.isArray(list) ? list : []).map((m) => String(m ?? '').trim().replace(/^models\//, '')).filter(Boolean))].sort(
+    (a, b) => a.localeCompare(b),
+  );
 
 export class InferencePanel {
   constructor({ api, ui, onError }) {
@@ -72,36 +124,40 @@ export class InferencePanel {
       <p id="api-status" role="status"></p>
       <div id="api-form" hidden>
       <h3 class="api-edit-heading"><span id="api-form-title">Add an API connection</span><span id="api-editing-name" data-untranslated></span></h3>
-      <label for="api-name">Connection name (optional)</label><input id="api-name" type="text" maxlength="64" autocomplete="off" data-untranslated disabled>
       <label for="api-provider">API provider</label><select id="api-provider" disabled>
-        <option value="openai" data-untranslated>OpenAI</option>
-        <option value="claude" data-untranslated>Claude API</option>
-        <option value="openrouter" data-untranslated>OpenRouter</option>
-        <option value="huggingface" data-untranslated>Hugging Face</option>
-        <option value="proxyapi" data-untranslated>ProxyAPI</option>
-        <option value="deepseek" data-untranslated>DeepSeek</option>
         <option value="gemini" data-untranslated>Google Gemini</option>
         <option value="groq" data-untranslated>Groq</option>
+        <option value="openrouter" data-untranslated>OpenRouter</option>
+        <option value="openai" data-untranslated>OpenAI</option>
+        <option value="deepseek" data-untranslated>DeepSeek</option>
+        <option value="claude" data-untranslated>Claude API</option>
+        <option value="huggingface" data-untranslated>Hugging Face</option>
+        <option value="proxyapi" data-untranslated>ProxyAPI</option>
         <option value="lemonade">Lemonade (local)</option>
         <option value="custom">Custom</option>
       </select>
-      <label for="api-url">OpenAI-compatible API base URL</label><input id="api-url" type="url" maxlength="512" autocomplete="off" data-untranslated disabled>
-      <div class="api-model-picker-row">
-        <div class="api-model-fetch-row">
-          <button id="api-fetch-models" type="button" disabled>Connect &amp; Load Models</button>
-          <span id="api-fetch-status" class="api-model-fetch-status" role="status"></span>
-        </div>
+      <label for="api-url">Base URL</label><input id="api-url" type="url" inputmode="url" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false" data-untranslated disabled>
+      <label for="api-key">API key</label><input id="api-key" type="password" maxlength="${MAX_API_KEY_LENGTH}" autocomplete="new-password" spellcheck="false" data-untranslated disabled>
+      <p class="settings-help" id="api-key-help">Each connection has its own encrypted key. Keys are never shown again or included in diagnostic reports.</p>
+      <div class="api-model-fetch-row">
+        <button id="api-fetch-models" type="button" disabled>Connect &amp; Load Models</button>
+      </div>
+      <p id="api-fetch-status" class="api-model-fetch-status" role="status" aria-live="polite"></p>
+      <div class="api-model-picker-row" id="api-model-picker">
+        <label for="api-model-list">Model</label>
         <input id="api-model-search" type="search" placeholder="Filter models…" autocomplete="off" spellcheck="false" data-untranslated hidden disabled>
         <select id="api-model-list" data-untranslated hidden></select>
       </div>
-      <label for="api-model">Custom Model ID (optional fallback)</label><input id="api-model" type="text" maxlength="128" autocomplete="off" spellcheck="false" data-untranslated disabled>
-      <label for="api-key">API key</label><input id="api-key" type="password" maxlength="${MAX_API_KEY_LENGTH}" autocomplete="new-password" spellcheck="false" data-untranslated disabled>
-      <p class="settings-help" id="api-key-help">Each connection has its own encrypted key. Keys are never shown again or included in diagnostic reports.</p>
-      <p class="settings-help" data-inline-help>Paste the key itself. Copied outer spaces and quotation marks are removed.</p>
-      <label><input id="api-tools" type="checkbox" disabled> This API model supports tool calls</label>
-      <label><input id="api-vision" type="checkbox" disabled> This API model supports images</label>
-      <label for="api-context">Provider context limit (tokens)</label><input id="api-context" type="number" min="32768" max="262144" step="1024" data-untranslated disabled>
-      <p class="settings-help">Image support is required for screen questions. Set the same context limit as the server. Leave tool calls off for chat-only models.</p>
+      <details id="api-custom-model" class="api-collapsible"><summary>Custom Model ID (optional)</summary>
+        <input id="api-model" type="text" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" data-untranslated disabled>
+      </details>
+      <details id="api-advanced" class="api-collapsible"><summary>Connection options</summary>
+        <label for="api-name">Connection name (optional)</label><input id="api-name" type="text" maxlength="64" autocomplete="off" data-untranslated disabled>
+        <label><input id="api-tools" type="checkbox" disabled> This API model supports tool calls</label>
+        <label><input id="api-vision" type="checkbox" disabled> This API model supports images</label>
+        <label for="api-context">Provider context limit (tokens)</label><input id="api-context" type="number" min="32768" max="262144" step="1024" data-untranslated disabled>
+        <p class="settings-help">Image support is required for screen questions. Set the same context limit as the server. Leave tool calls off for chat-only models.</p>
+      </details>
       <div class="settings-actions"><button id="api-save" type="button" disabled>Save connection</button><button id="api-cancel" type="button">Cancel</button></div>
       </div></div>
       <div class="settings-card">
@@ -142,13 +198,20 @@ export class InferencePanel {
     this.get('skip-local-model').onchange = () => this.saveStartup();
     this.get('add').onclick = () => {
       if (!this.get('form').hidden && !this.editingProfile) {
-        this.resetForm();
+        // Toggle closed but KEEP what was typed (Cancel is the explicit way to discard).
+        this.setFormOpen(false);
+        this.flushDraft();
+        return;
+      }
+      if (this.get('form').hidden && !this.editingProfile && this.hasDraftContent()) {
+        this.setFormOpen(true);
+        this.flushDraft();
         return;
       }
       this.resetForm();
       this.get('status').textContent = '';
       this.setFormOpen(true);
-      this.get('name').focus();
+      this.get('provider').focus();
     };
     this.get('cancel').onclick = () => {
       this.resetForm();
@@ -161,7 +224,7 @@ export class InferencePanel {
         this.get('url').value = baseUrl;
         this.get('model').value =
           event.target.value === 'gemini'
-            ? 'gemini-3.5-flash-lite'
+            ? DEFAULT_MODEL
             : event.target.value === 'lemonade'
               ? 'Phi-4-mini-instruct-NPU'
               : '';
@@ -171,18 +234,33 @@ export class InferencePanel {
       } else if (!baseUrl) this.get('url').focus();
     };
     this.get('url').oninput = () => this.syncProvider();
+    this.get('url').onchange = () => {
+      const fixed = normalizeBaseUrl(this.get('url').value);
+      if (fixed && fixed !== this.get('url').value) this.get('url').value = fixed;
+      this.syncProvider();
+    };
     this.get('model').oninput = () => this.syncProvider();
     this.get('key').oninput = () => this.syncEnabled();
     this.loadedModels = [];
+    this.fetchGeneration = 0;
     this.get('fetch-models').onclick = () => void this.fetchModels();
     this.get('model-search').oninput = () => this.renderModelOptions(this.get('model-search').value);
+    // Tapping a model in the dropdown selects it AND saves the connection immediately.
     this.get('model-list').onchange = () => {
       const chosen = this.get('model-list').value;
-      if (chosen) {
-        this.get('model').value = chosen;
-        this.syncProvider();
-      }
+      if (!chosen) return;
+      this.get('model').value = chosen;
+      this.syncProvider();
+      this.flushDraft();
+      void this.saveConnection({ auto: true });
     };
+    // Auto-persist every edit so closing Settings (X) or the app never wipes typed input.
+    for (const type of ['input', 'change'])
+      this.get('form').addEventListener(type, () => this.persistDraft());
+    window.addEventListener('pagehide', () => this.flushDraft());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.flushDraft();
+    });
     this.get('key').addEventListener('paste', (event) => {
       if (!event.clipboardData) return;
       event.preventDefault();
@@ -206,57 +284,153 @@ export class InferencePanel {
       field.setSelectionRange(value.length, value.length);
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    this.get('save').onclick = async () => {
-      if (this.get('form').hidden || this.saving) return;
-      const key = normalizeApiKey(this.get('key').value);
-      const problem = this.keyProblem(key);
-      if (problem) {
-        onError(problem);
-        this.get('key').focus();
-        return; // Retain invalid input for correction without invoking IPC.
+    this.get('save').onclick = () => void this.saveConnection();
+    this.resetForm({ keepDraft: true });
+  }
+  async saveConnection({ auto = false } = {}) {
+    if (this.get('form').hidden || this.saving) return;
+    const { api, ui, onError } = this;
+    const key = normalizeApiKey(this.get('key').value);
+    const problem = this.keyProblem(key);
+    if (problem) {
+      onError(problem);
+      this.get('key').focus();
+      return; // Retain invalid input for correction without invoking IPC.
+    }
+    this.get('key').value = key;
+    const url = normalizeBaseUrl(this.get('url').value);
+    if (!url) {
+      this.setFetchStatus('Enter a Base URL first.', 'error');
+      return;
+    }
+    this.get('url').value = url;
+    this.saving = true;
+    this.syncEnabled();
+    try {
+      if (!this.get('model').value.trim() && key && this.editingProfile?.authMode !== 'chatgpt')
+        await this.fetchModels({ silentFallback: true });
+      const model = this.get('model').value.trim();
+      if (!model) {
+        this.setFetchStatus(
+          'Pick a model with Connect & Load Models, or enter a Custom Model ID.',
+          'error',
+        );
+        return;
       }
-      this.get('key').value = key;
-      this.saving = true;
+      const editingId = this.editingProfile?.id;
+      const saved = await api.saveInferenceApi({
+        ...(editingId ? { id: editingId } : {}),
+        name: this.get('name').value,
+        key,
+        settings: {
+          enabled: true,
+          ...(this.editingProfile?.authMode === 'chatgpt'
+            ? {
+                authMode: 'chatgpt',
+                accountId: this.editingProfile.accountId,
+                visionMode: 'manual',
+              }
+            : {}),
+          baseUrl: url,
+          model,
+          vision: this.get('vision').checked,
+          tools: this.get('tools').checked,
+          contextTokens: Number(this.get('context').value),
+        },
+      });
+      if (saved === false) return;
+      if (editingId) this.health.delete(editingId);
+      this.resetForm(); // explicit success: the draft has been committed, so discard it
+      this.show(await api.inferenceApiStatus());
+      this.get('status').textContent = auto
+        ? ui.text('Model selected and connection saved.')
+        : ui.text('Connection saved.');
+    } catch (error) {
+      onError(error.message);
+    } finally {
+      this.saving = false;
       this.syncEnabled();
-      try {
-        if (!this.loadedModels.length && (key || !this.get('model').value.trim()) && this.editingProfile?.authMode !== 'chatgpt') {
-          await this.fetchModels({ silentFallback: Boolean(this.get('model').value.trim()) });
-        }
-        const editingId = this.editingProfile?.id;
-        const saved = await api.saveInferenceApi({
-          ...(editingId ? { id: editingId } : {}),
-          name: this.get('name').value,
-          key,
-          settings: {
-            enabled: true,
-            ...(this.editingProfile?.authMode === 'chatgpt'
-              ? {
-                  authMode: 'chatgpt',
-                  accountId: this.editingProfile.accountId,
-                  visionMode: 'manual',
-                }
-              : {}),
-            baseUrl: this.get('url').value.trim(),
-            model: this.get('model').value.trim(),
-            vision: this.get('vision').checked,
-            tools: this.get('tools').checked,
-            contextTokens: Number(this.get('context').value),
-          },
-        });
-        if (saved === false) return;
-        if (editingId) this.health.delete(editingId);
-        this.resetForm();
-        this.show(await api.inferenceApiStatus());
-        this.get('status').textContent = ui.text('Connection saved.');
-      } catch (error) {
-        onError(error.message);
-      } finally {
-        this.saving = false;
-        this.clear();
-        this.syncEnabled();
-      }
+    }
+  }
+  setFetchStatus(text, tone) {
+    const status = this.get('fetch-status');
+    status.textContent = text;
+    if (tone) status.dataset.tone = tone;
+    else delete status.dataset.tone;
+  }
+  // ---- Draft persistence (encrypted on the Kotlin side) -----------------------------------
+  hasDraftContent() {
+    return Boolean(
+      normalizeApiKey(this.get('key').value) ||
+        this.get('name').value.trim() ||
+        this.get('model').value.trim() !== (this.editingProfile ? this.editingProfile.model : DEFAULT_MODEL) ||
+        this.loadedModels.length ||
+        this.get('url').value.trim() !== (this.editingProfile?.baseUrl ?? PROVIDER_URLS.get(DEFAULT_PROVIDER)),
+    );
+  }
+  persistDraft() {
+    if (this.restoring) return;
+    clearTimeout(this.draftTimer);
+    this.draftTimer = setTimeout(() => this.flushDraft(), 300);
+  }
+  flushDraft() {
+    clearTimeout(this.draftTimer);
+    if (this.restoring || this.saving || !this.api.saveInferenceDraft) return;
+    if (!this.hasDraftContent() && this.get('form').hidden) return;
+    const draft = {
+      open: !this.get('form').hidden,
+      editingId: this.editingProfile?.id ?? '',
+      name: this.get('name').value,
+      url: this.get('url').value,
+      key: this.get('key').value,
+      model: this.get('model').value,
+      tools: this.get('tools').checked,
+      vision: this.get('vision').checked,
+      context: this.get('context').value,
+      models: this.loadedModels.slice(0, 1000),
     };
-    this.resetForm();
+    this.api.saveInferenceDraft(draft).catch(() => {});
+  }
+  discardDraft() {
+    clearTimeout(this.draftTimer);
+    this.api.clearInferenceDraft?.().catch(() => {});
+  }
+  async restoreDraft() {
+    if (this.restored || this.saving) return;
+    this.restored = true;
+    let draft;
+    try {
+      draft = await this.api.inferenceDraft?.();
+    } catch {
+      return;
+    }
+    if (!draft || typeof draft !== 'object' || (!draft.key && !draft.model && !draft.name && !draft.url)) return;
+    this.restoring = true;
+    try {
+      const profile = draft.editingId ? this.profiles?.find(({ id }) => id === draft.editingId) : null;
+      if (profile) this.edit(profile);
+      else {
+        this.resetForm({ keepDraft: true });
+        this.get('status').textContent = '';
+      }
+      if (draft.url) this.get('url').value = draft.url;
+      this.get('model').value = draft.model ?? '';
+      this.get('name').value = draft.name ?? '';
+      this.providerOrigin = origin(this.get('url').value.trim());
+      this.syncProvider();
+      this.get('key').value = typeof draft.key === 'string' ? draft.key : '';
+      if (typeof draft.tools === 'boolean') this.get('tools').checked = draft.tools;
+      if (typeof draft.vision === 'boolean') this.get('vision').checked = draft.vision;
+      if (draft.context) this.get('context').value = draft.context;
+      const models = cleanModelIds(draft.models);
+      if (models.length) this.showModels(models);
+      if (draft.model && !models.includes(draft.model)) this.get('custom-model').open = true;
+      this.setFormOpen(Boolean(draft.open));
+      this.syncEnabled();
+    } finally {
+      this.restoring = false;
+    }
+    this.flushDraft(); // edit() discards the stored copy; write the restored one back
   }
   async open() {
     void this.ai.open();
@@ -265,6 +439,7 @@ export class InferencePanel {
       this.show(await this.api.inferenceApiStatus(), {
         startup: startupRevision === this.startupRevision,
       });
+      await this.restoreDraft();
     } catch (error) {
       this.onError(error.message);
     }
@@ -295,7 +470,8 @@ export class InferencePanel {
     }
   }
   show(value, { startup = true } = {}) {
-    const { activeId, profiles, setupRequired, secureStorage, localModel } = value;
+    const { activeId = '', profiles = [], setupRequired, secureStorage, localModel } = value ?? {};
+    this.profiles = profiles;
     if (startup && !this.startupSaving) {
       this.skipLocalModelOnApi = value.startup?.skipLocalModelOnApi !== false;
       this.get('skip-local-model').checked = this.skipLocalModelOnApi;
@@ -485,7 +661,7 @@ export class InferencePanel {
       this.onError(error.message);
     }
   }
-  resetForm() {
+  resetForm({ keepDraft = false } = {}) {
     this.editingProfile = null;
     for (const { card } of this.rows.values()) card.removeAttribute('data-editing');
     this.get('form-title').textContent = this.ui.text('Add an API connection');
@@ -493,14 +669,19 @@ export class InferencePanel {
     this.get('save').textContent = this.ui.text('Save connection');
     this.setFormOpen(false);
     this.get('name').value = '';
-    this.get('url').value = PROVIDER_URLS.get('openrouter');
-    this.get('model').value = '';
+    this.get('url').value = PROVIDER_URLS.get(DEFAULT_PROVIDER);
+    this.get('model').value = DEFAULT_MODEL;
     this.get('context').value = 32768;
     this.get('tools').checked = true;
-    this.get('vision').checked = false;
-    this.clear();
+    this.get('vision').checked = true;
+    this.get('key').value = '';
+    this.get('custom-model').open = false;
+    this.get('advanced').open = false;
+    this.clearFetchedModels();
+    this.providerOrigin = origin(this.get('url').value);
     this.syncProvider();
     this.syncEnabled();
+    if (!keepDraft) this.discardDraft();
   }
   edit(profile) {
     if (this.saving) return;
@@ -511,6 +692,7 @@ export class InferencePanel {
     this.get('name').value = profile.name ?? '';
     this.get('url').value = profile.baseUrl;
     this.get('model').value = profile.model;
+    this.get('custom-model').open = Boolean(profile.model);
     this.providerOrigin = origin(profile.baseUrl);
     this.syncProvider();
     this.get('tools').checked = profile.tools !== false;
@@ -543,7 +725,7 @@ export class InferencePanel {
     const preset = [...PROVIDER_URLS].find(([, url]) => url === baseUrl)?.[0];
     this.get('provider').value = preset ?? 'custom';
     const nextOrigin = origin(baseUrl);
-    if (nextOrigin !== this.providerOrigin) this.clear();
+    if (nextOrigin !== this.providerOrigin) this.clearFetchedModels();
     this.providerOrigin = nextOrigin;
     const local = isLocalApiEndpoint(inferenceEndpoint(baseUrl, this.get('model').value.trim()));
     const context = this.get('context');
@@ -636,7 +818,6 @@ export class InferencePanel {
       this.renderHealth(id);
     }
     this.syncTestAll();
-    if (this.get('form').hidden) this.clear();
   }
   setFormOpen(open) {
     this.get('form').hidden = !open;
@@ -645,21 +826,19 @@ export class InferencePanel {
   }
   clearFetchedModels() {
     this.loadedModels = [];
+    this.fetchGeneration = (this.fetchGeneration ?? 0) + 1;
     const list = this.get('model-list');
     const search = this.get('model-search');
-    const status = this.get('fetch-status');
     if (list) {
       list.replaceChildren();
       list.hidden = true;
     }
+    this.panel.querySelector('label[for="api-model-list"]').hidden = true;
     if (search) {
       search.value = '';
       search.hidden = true;
     }
-    if (status) {
-      status.textContent = '';
-      delete status.dataset.tone;
-    }
+    this.setFetchStatus('');
   }
   renderModelOptions(filterText = '') {
     const list = this.get('model-list');
@@ -671,7 +850,7 @@ export class InferencePanel {
     const placeholder = document.createElement('option');
     placeholder.value = '';
     placeholder.textContent = filtered.length
-      ? `Select a model (${filtered.length}${q ? ` of ${models.length}` : ' available'})…`
+      ? `Tap to choose a model (${filtered.length}${q ? ` of ${models.length}` : ' available'})…`
       : `No models matching "${filterText.trim()}"`;
     list.append(placeholder);
     for (const m of filtered) {
@@ -683,68 +862,81 @@ export class InferencePanel {
     const current = this.get('model').value.trim();
     if (current && filtered.includes(current)) list.value = current;
   }
-  async fetchModels({ silentFallback = false } = {}) {
-    if (!this.api.fetchInferenceModels) return;
-    const baseUrl = this.get('url').value.trim();
-    const key = normalizeApiKey(this.get('key').value);
-    const status = this.get('fetch-status');
+  /** Shows ALL loaded models in the primary dropdown. */
+  showModels(models) {
+    this.loadedModels = models;
     const list = this.get('model-list');
     const search = this.get('model-search');
+    search.value = '';
+    search.hidden = models.length < 8;
+    list.hidden = false;
+    this.panel.querySelector('label[for="api-model-list"]').hidden = false;
+    this.renderModelOptions('');
+  }
+  async fetchModels({ silentFallback = false } = {}) {
+    if (!this.api.fetchInferenceModels) return false;
     const btn = this.get('fetch-models');
+    const baseUrl = normalizeBaseUrl(this.get('url').value);
+    const key = normalizeApiKey(this.get('key').value);
     if (!baseUrl) {
-      status.textContent = 'Enter a Base URL first.';
-      status.dataset.tone = 'error';
-      return;
+      this.setFetchStatus('Enter a Base URL first.', 'error');
+      return false;
     }
+    if (!key && !this.keepsKey() && !isLocalApiEndpoint(inferenceEndpoint(baseUrl, ''))) {
+      this.setFetchStatus('Enter your API key first.', 'error');
+      this.get('key').focus();
+      return false;
+    }
+    this.get('url').value = baseUrl;
+    this.syncProvider();
+    const generation = (this.fetchGeneration = (this.fetchGeneration ?? 0) + 1);
     btn.disabled = true;
-    status.textContent = 'Verifying & loading models…';
-    delete status.dataset.tone;
+    this.setFetchStatus('Connecting…', 'busy');
     try {
-      const res = await this.api.fetchInferenceModels({
-        baseUrl,
-        apiKey: key,
-        profileId: this.editingProfile?.id || '',
-      });
-      const models = Array.isArray(res?.models) ? res.models : [];
-      this.loadedModels = models;
+      // 10 s JS guard on top of Kotlin's strict 8 s OkHttp timeouts: never spin forever.
+      const res = await withTimeout(
+        this.api.fetchInferenceModels({
+          baseUrl,
+          apiKey: key,
+          profileId: this.editingProfile?.id || '',
+        }),
+        FETCH_GUARD_MS,
+        'Timed out after 10 s. Check your internet connection, Base URL and API key.',
+      );
+      if (generation !== this.fetchGeneration) return false; // provider changed meanwhile
+      const models = cleanModelIds(res?.models);
       if (!models.length) {
-        list.replaceChildren();
-        list.hidden = true;
-        if (search) search.hidden = true;
-        status.textContent = 'Key verified, no models returned. Enter custom model ID below.';
-        status.dataset.tone = 'success';
-        return;
+        this.clearFetchedModels();
+        this.fetchGeneration = generation + 1;
+        this.setFetchStatus(
+          'Connected, but the provider returned no models. Open "Custom Model ID" and type one.',
+          'error',
+        );
+        this.get('custom-model').open = true;
+        return false;
       }
-      if (search) {
-        search.value = '';
-        search.hidden = models.length < 6;
-      }
-      list.hidden = false;
-      this.renderModelOptions('');
+      this.showModels(models);
       const current = this.get('model').value.trim();
-      if (current && models.includes(current)) {
-        list.value = current;
-      } else if (!current) {
-        const preferred = models.find((m) => /gemini-3.5-flash-lite|gpt-4o|claude|deepseek-chat/i.test(m)) || models[0];
-        this.get('model').value = preferred;
-        list.value = preferred;
+      if (current && models.includes(current)) this.get('model-list').value = current;
+      else if (!current || !silentFallback) {
+        this.get('model-list').value = '';
       }
-      status.textContent = `Verified (${res.elapsedMs ?? '<1000'}ms) · ${models.length} models`;
-      status.dataset.tone = 'success';
+      this.setFetchStatus(`Connected! Loaded ${models.length} models`, 'success');
+      this.persistDraft();
       return true;
     } catch (err) {
-      this.loadedModels = [];
-      list.hidden = true;
-      if (search) search.hidden = true;
-      status.textContent = err?.message || 'Could not verify API key.';
-      status.dataset.tone = 'error';
+      if (generation !== this.fetchGeneration) return false;
+      this.setFetchStatus(
+        String(err?.message || 'Could not connect.').replace(/^Error: /, ''),
+        'error',
+      );
       return false;
     } finally {
       this.syncEnabled();
     }
   }
+  /** Called when Settings closes or another section opens. Never erases what the user typed. */
   clear() {
-    this.get('key').value = '';
-    this.clearFetchedModels();
+    this.flushDraft();
   }
 }
