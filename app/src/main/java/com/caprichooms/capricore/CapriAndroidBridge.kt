@@ -1,34 +1,3 @@
-    @JavascriptInterface
-    fun fetchInferenceModels(requestId: String, payloadJson: String) {
-        ioScope.launch {
-            try {
-                val payload = JSONObject(payloadJson)
-                val baseUrl = payload.optString("baseUrl")
-                var apiKey = payload.optString("apiKey", "").trim()
-                val profileId = payload.optString("profileId", "")
-                if (apiKey.isBlank() && profileId.isNotBlank()) {
-                    apiKey = prefs.getBrainApiKey(profileId)
-                }
-                val result = brain.fetchModels(baseUrl, apiKey)
-                val arr = JSONArray()
-                result.models.forEach { arr.put(it) }
-                val res = JSONObject().apply {
-                    put("models", arr)
-                    put("elapsedMs", result.elapsedMs)
-                    put("baseUrl", result.baseUrl)
-                }
-                resolveAsync(requestId, true, res.toString())
-            } catch (t: Throwable) {
-                // Always answer the WebView (success or a readable error) - never leave JS waiting.
-                resolveAsync(
-                    requestId,
-                    false,
-                    JSONObject().put("error", CapriBrainClient.describeError(t)).toString()
-                )
-            }
-        }
-    }
-
 package com.caprichooms.capricore
 
 import android.content.Context
