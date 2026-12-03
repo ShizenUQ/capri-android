@@ -178,6 +178,7 @@ class CapriVoiceEngine(
                     .url(url)
                     .post(body.toString().toRequestBody(jsonMedia))
                     .header("Accept", "audio/mpeg")
+                builder.header("model", if (model.isBlank() || model == "gpt-4o-mini-tts") "s2.1-pro-free" else model)
                 if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer $apiKey")
                 builder.build()
             }
